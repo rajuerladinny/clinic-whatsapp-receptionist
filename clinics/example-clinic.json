@@ -1,0 +1,43 @@
+{
+  "id": "smile-dental-demo",
+  "name": "Smile Dental Clinic",
+  "doctorName": "Dr. Priya Sharma (BDS, MDS)",
+  "speciality": "Dentist",
+  "phoneNumberId": "000000000000000",
+  "staffPhones": ["919800000000"],
+  "address": "Shop 4, Green Park Market, Sector 12, Your City 110001",
+  "mapLink": "https://maps.google.com/?q=Smile+Dental+Clinic",
+  "phone": "+91 98000 00000",
+  "timezone": "Asia/Kolkata",
+  "fees": "Consultation Rs 300. Cleaning Rs 800 onwards. Root canal Rs 4,000 to 7,000 depending on the tooth (doctor confirms after check-up).",
+  "services": ["Check-up and consultation", "Cleaning and polishing", "Fillings", "Root canal treatment", "Braces and aligners", "Tooth removal", "Kids dentistry"],
+  "faq": [
+    { "q": "Do you accept walk-ins?", "a": "Yes, but patients with appointments are seen first. Booking is better." },
+    { "q": "Payment options?", "a": "Cash, UPI and cards." },
+    { "q": "Parking?", "a": "Free parking in front of the market." }
+  ],
+  "extraNotes": "Doctor is on leave on the second Sunday of every month. Clinic is on the first floor; there is a lift.",
+  "hours": {
+    "mon": [["10:00", "13:30"], ["17:00", "20:30"]],
+    "tue": [["10:00", "13:30"], ["17:00", "20:30"]],
+    "wed": [["10:00", "13:30"], ["17:00", "20:30"]],
+    "thu": [["10:00", "13:30"], ["17:00", "20:30"]],
+    "fri": [["10:00", "13:30"], ["17:00", "20:30"]],
+    "sat": [["10:00", "14:00"]],
+    "sun": []
+  },
+  "holidays": ["2026-12-25", "2027-01-26"],
+  "slotMinutes": 15,
+  "patientsPerSlot": 1,
+  "bookingDaysAhead": 14,
+  "eveningReminderHour": 19,
+  "dailySummaryHour": 21,
+  "botPauseHours": 12,
+  "dashboardKey": "replace-with-a-long-random-key-1234",
+  "templates": {
+    "language": "en",
+    "reminder": "appointment_reminder",
+    "staffAlert": "staff_alert",
+    "dailySummary": "daily_summary"
+  }
+}

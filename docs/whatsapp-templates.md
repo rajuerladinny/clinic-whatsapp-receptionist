@@ -1,0 +1,41 @@
+# WhatsApp message templates to submit to Meta
+
+WhatsApp only allows free-form messages within 24 hours of the patient's last message.
+Reminders, staff alerts and the nightly summary can go outside that window, so they use
+approved templates. Create these three in WhatsApp Manager > Message templates, category
+**Utility**, language **English** (add a Hindi version later with the same name and
+language `hi`, then set `templates.language` in the clinic file).
+
+Names must match the clinic file's `templates` section (defaults shown).
+
+## 1. `appointment_reminder` (sent to patients)
+
+Body:
+
+```
+Namaste {{1}}, this is a reminder of your appointment at {{2}} on {{3}}. Please tap Confirm, or Reschedule if you need another time.
+```
+
+Buttons: two **Quick reply** buttons, in this order: `Confirm`, `Reschedule`.
+
+Sample values for review: `Amit`, `Smile Dental Clinic`, `Thu, 17 Dec, 10:00 AM`.
+
+## 2. `staff_alert` (sent to clinic staff)
+
+Body:
+
+```
+Patient {{1}} needs the clinic team: {{2}}. Open the chat: {{3}}
+```
+
+Sample values: `Amit (+919811111111)`, `Asked about insurance`, `https://your-app.onrender.com/dashboard/clinic/chat/919811111111?k=...`
+
+## 3. `daily_summary` (sent to the doctor every night)
+
+Body:
+
+```
+Daily summary for {{1}}: {{2}} patients messaged, {{3}} new bookings, {{4}} appointments today, {{5}} no-shows, {{6}} chats need your team. Tomorrow: {{7}} appointments. Dashboard: {{8}}
+```
+
+Sample values: `Wed 16 Dec`, `14`, `6`, `11`, `1`, `2`, `9`, `https://your-app.onrender.com/dashboard/clinic?k=...`

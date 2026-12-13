@@ -1,0 +1,40 @@
+{
+  "name": "clinic-whatsapp-receptionist",
+  "version": "0.1.0",
+  "description": "WhatsApp AI receptionist for small clinics (Hindi/English): replies, bookings, reminders, hand-over, nightly summary",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "add-clinic": "tsx scripts/add-clinic.ts",
+    "test": "vitest run",
+    "typecheck": "tsc"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rajuerladinny/clinic-whatsapp-receptionist.git"
+  },
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/rajuerladinny/clinic-whatsapp-receptionist/issues"
+  },
+  "homepage": "https://github.com/rajuerladinny/clinic-whatsapp-receptionist#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

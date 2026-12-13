@@ -1,0 +1,33 @@
+# One-click setup on Render (https://render.com): New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: clinic-receptionist
+    runtime: node
+    plan: starter            # paid plan needed for the disk that stores bookings
+    region: singapore        # closest Render region to India
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_PATH
+        value: /var/data/receptionist.db
+      - key: AI_MODEL
+        value: claude-haiku-5-5
+      - key: DEMO_MODE
+        value: "true"
+      - key: WHATSAPP_VERIFY_TOKEN
+        generateValue: true
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false

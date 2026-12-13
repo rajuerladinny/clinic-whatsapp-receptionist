@@ -1,0 +1,360 @@
+import Database from "better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+import { ClinicProfile } from "./clinic.js";
+
+export type Db = Database.Database;
+
+export type Sender = "patient" | "bot" | "staff" | "system";
+export type AppointmentStatus = "booked" | "confirmed" | "cancelled" | "attended" | "no_show";
+
+export interface Patient {
+  id: number;
+  clinic_id: string;
+  wa_id: string;
+  name: string | null;
+  paused_until: number;
+  last_inbound_at: number;
+  created_at: number;
+}
+
+export interface MessageRow {
+  id: number;
+  clinic_id: string;
+  wa_id: string;
+  sender: Sender;
+  body: string;
+  created_at: number;
+}
+
+export interface Appointment {
+  id: number;
+  clinic_id: string;
+  wa_id: string;
+  patient_name: string;
+  date: string;
+  time: string;
+  start_at: number;
+  reason: string;
+  status: AppointmentStatus;
+  evening_reminder_sent: number;
+  short_reminder_sent: number;
+  created_at: number;
+}
+
+export interface Handover {
+  id: number;
+  clinic_id: string;
+  wa_id: string;
+  kind: string;
+  reason: string;
+  status: "open" | "resolved";
+  created_at: number;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS clinics (
+  id TEXT PRIMARY KEY,
+  phone_number_id TEXT NOT NULL UNIQUE,
+  profile TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS patients (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  name TEXT,
+  paused_until INTEGER NOT NULL DEFAULT 0,
+  last_inbound_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE (clinic_id, wa_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_chat ON messages (clinic_id, wa_id, id);
+CREATE TABLE IF NOT EXISTS appointments (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  patient_name TEXT NOT NULL,
+  date TEXT NOT NULL,
+  time TEXT NOT NULL,
+  start_at INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'booked',
+  evening_reminder_sent INTEGER NOT NULL DEFAULT 0,
+  short_reminder_sent INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS appointments_day ON appointments (clinic_id, date, time);
+CREATE TABLE IF NOT EXISTS handovers (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS seen_messages (
+  wa_message_id TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS summaries_sent (
+  clinic_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, date)
+);
+`;
+
+export function openDb(file: string): Db {
+  if (file !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  const db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("busy_timeout = 5000");
+  db.exec(SCHEMA);
+  return db;
+}
+
+// ---------- clinics ----------
+
+export function upsertClinic(db: Db, profile: ClinicProfile): void {
+  db.prepare(
+    `INSERT INTO clinics (id, phone_number_id, profile, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET phone_number_id = excluded.phone_number_id,
+       profile = excluded.profile, updated_at = excluded.updated_at`,
+  ).run(profile.id, profile.phoneNumberId, JSON.stringify(profile), Date.now());
+}
+
+function parseClinic(row: { profile: string } | undefined): ClinicProfile | undefined {
+  return row ? ClinicProfile.parse(JSON.parse(row.profile)) : undefined;
+}
+
+export function clinicById(db: Db, id: string): ClinicProfile | undefined {
+  return parseClinic(db.prepare("SELECT profile FROM clinics WHERE id = ? AND active = 1").get(id) as any);
+}
+
+export function clinicByPhoneNumberId(db: Db, phoneNumberId: string): ClinicProfile | undefined {
+  return parseClinic(
+    db.prepare("SELECT profile FROM clinics WHERE phone_number_id = ? AND active = 1").get(phoneNumberId) as any,
+  );
+}
+
+export function allClinics(db: Db): ClinicProfile[] {
+  return (db.prepare("SELECT profile FROM clinics WHERE active = 1").all() as { profile: string }[]).map(
+    (r) => parseClinic(r)!,
+  );
+}
+
+// ---------- patients and messages ----------
+
+export function getOrCreatePatient(db: Db, clinicId: string, waId: string, name?: string): Patient {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO patients (clinic_id, wa_id, name, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (clinic_id, wa_id) DO UPDATE SET name = COALESCE(excluded.name, patients.name)`,
+  ).run(clinicId, waId, name ?? null, now);
+  return db.prepare("SELECT * FROM patients WHERE clinic_id = ? AND wa_id = ?").get(clinicId, waId) as Patient;
+}
+
+export function getPatient(db: Db, clinicId: string, waId: string): Patient | undefined {
+  return db.prepare("SELECT * FROM patients WHERE clinic_id = ? AND wa_id = ?").get(clinicId, waId) as
+    | Patient
+    | undefined;
+}
+
+export function touchInbound(db: Db, clinicId: string, waId: string, at = Date.now()): void {
+  db.prepare("UPDATE patients SET last_inbound_at = ? WHERE clinic_id = ? AND wa_id = ?").run(at, clinicId, waId);
+}
+
+export function setPausedUntil(db: Db, clinicId: string, waId: string, until: number): void {
+  db.prepare("UPDATE patients SET paused_until = ? WHERE clinic_id = ? AND wa_id = ?").run(until, clinicId, waId);
+}
+
+export function addMessage(db: Db, clinicId: string, waId: string, sender: Sender, body: string, at = Date.now()): void {
+  db.prepare("INSERT INTO messages (clinic_id, wa_id, sender, body, created_at) VALUES (?, ?, ?, ?, ?)").run(
+    clinicId, waId, sender, body, at,
+  );
+}
+
+export function recentMessages(db: Db, clinicId: string, waId: string, limit = 20): MessageRow[] {
+  const rows = db
+    .prepare("SELECT * FROM messages WHERE clinic_id = ? AND wa_id = ? ORDER BY id DESC LIMIT ?")
+    .all(clinicId, waId, limit) as MessageRow[];
+  return rows.reverse();
+}
+
+export function countBotRepliesSince(db: Db, clinicId: string, waId: string, since: number): number {
+  return (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM messages WHERE clinic_id = ? AND wa_id = ? AND sender = 'bot' AND created_at >= ?")
+      .get(clinicId, waId, since) as { n: number }
+  ).n;
+}
+
+export interface ChatSummary {
+  wa_id: string;
+  name: string | null;
+  last_body: string;
+  last_sender: Sender;
+  last_at: number;
+  paused_until: number;
+}
+
+export function recentChats(db: Db, clinicId: string, limit = 30): ChatSummary[] {
+  return db
+    .prepare(
+      `SELECT m.wa_id, p.name, m.body AS last_body, m.sender AS last_sender, m.created_at AS last_at, p.paused_until
+       FROM messages m JOIN patients p ON p.clinic_id = m.clinic_id AND p.wa_id = m.wa_id
+       WHERE m.id IN (SELECT MAX(id) FROM messages WHERE clinic_id = ? GROUP BY wa_id)
+       ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(clinicId, limit) as ChatSummary[];
+}
+
+/** Returns true the first time a WhatsApp message id is seen (Meta can deliver twice). */
+export function markSeen(db: Db, waMessageId: string): boolean {
+  const r = db.prepare("INSERT OR IGNORE INTO seen_messages (wa_message_id, created_at) VALUES (?, ?)").run(
+    waMessageId, Date.now(),
+  );
+  return r.changes === 1;
+}
+
+// ---------- appointments ----------
+
+export function countBookedAt(db: Db, clinicId: string, date: string, time: string): number {
+  return (
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND time = ? AND status IN ('booked','confirmed')",
+      )
+      .get(clinicId, date, time) as { n: number }
+  ).n;
+}
+
+export function bookedTimesOn(db: Db, clinicId: string, date: string): Map<string, number> {
+  const rows = db
+    .prepare(
+      "SELECT time, COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND status IN ('booked','confirmed') GROUP BY time",
+    )
+    .all(clinicId, date) as { time: string; n: number }[];
+  return new Map(rows.map((r) => [r.time, r.n]));
+}
+
+export function insertAppointment(
+  db: Db,
+  a: Pick<Appointment, "clinic_id" | "wa_id" | "patient_name" | "date" | "time" | "start_at" | "reason">,
+  createdAt = Date.now(),
+): Appointment {
+  const r = db
+    .prepare(
+      `INSERT INTO appointments (clinic_id, wa_id, patient_name, date, time, start_at, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(a.clinic_id, a.wa_id, a.patient_name, a.date, a.time, a.start_at, a.reason, createdAt);
+  return getAppointment(db, Number(r.lastInsertRowid))!;
+}
+
+export function getAppointment(db: Db, id: number): Appointment | undefined {
+  return db.prepare("SELECT * FROM appointments WHERE id = ?").get(id) as Appointment | undefined;
+}
+
+export function upcomingForPatient(db: Db, clinicId: string, waId: string, now = Date.now()): Appointment[] {
+  return db
+    .prepare(
+      `SELECT * FROM appointments WHERE clinic_id = ? AND wa_id = ? AND start_at >= ?
+       AND status IN ('booked','confirmed') ORDER BY start_at`,
+    )
+    .all(clinicId, waId, now) as Appointment[];
+}
+
+export function appointmentsOn(db: Db, clinicId: string, date: string): Appointment[] {
+  return db
+    .prepare("SELECT * FROM appointments WHERE clinic_id = ? AND date = ? AND status != 'cancelled' ORDER BY time")
+    .all(clinicId, date) as Appointment[];
+}
+
+export function setAppointmentStatus(db: Db, id: number, status: AppointmentStatus): void {
+  db.prepare("UPDATE appointments SET status = ? WHERE id = ?").run(status, id);
+}
+
+export function markReminderSent(db: Db, id: number, which: "evening" | "short"): void {
+  const col = which === "evening" ? "evening_reminder_sent" : "short_reminder_sent";
+  db.prepare(`UPDATE appointments SET ${col} = 1 WHERE id = ?`).run(id);
+}
+
+export function activeAppointmentsBetween(db: Db, fromMs: number, toMs: number): Appointment[] {
+  return db
+    .prepare(
+      "SELECT * FROM appointments WHERE start_at >= ? AND start_at < ? AND status IN ('booked','confirmed') ORDER BY start_at",
+    )
+    .all(fromMs, toMs) as Appointment[];
+}
+
+// ---------- hand-overs ----------
+
+export function addHandover(db: Db, clinicId: string, waId: string, kind: string, reason: string): Handover {
+  const r = db
+    .prepare("INSERT INTO handovers (clinic_id, wa_id, kind, reason, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(clinicId, waId, kind, reason, Date.now());
+  return db.prepare("SELECT * FROM handovers WHERE id = ?").get(Number(r.lastInsertRowid)) as Handover;
+}
+
+export function openHandovers(db: Db, clinicId: string): Handover[] {
+  return db
+    .prepare("SELECT * FROM handovers WHERE clinic_id = ? AND status = 'open' ORDER BY id DESC")
+    .all(clinicId) as Handover[];
+}
+
+export function resolveHandovers(db: Db, clinicId: string, waId: string): void {
+  db.prepare("UPDATE handovers SET status = 'resolved' WHERE clinic_id = ? AND wa_id = ? AND status = 'open'").run(
+    clinicId, waId,
+  );
+}
+
+// ---------- daily summary ----------
+
+export interface DayStats {
+  enquiries: number;
+  bookingsMade: number;
+  appointmentsToday: number;
+  noShows: number;
+  unanswered: number;
+}
+
+export function dayStats(db: Db, clinicId: string, date: string, dayStart: number, dayEnd: number): DayStats {
+  const one = (sql: string, ...args: unknown[]) => (db.prepare(sql).get(...args) as { n: number }).n;
+  return {
+    enquiries: one(
+      "SELECT COUNT(DISTINCT wa_id) AS n FROM messages WHERE clinic_id = ? AND sender = 'patient' AND created_at >= ? AND created_at < ?",
+      clinicId, dayStart, dayEnd,
+    ),
+    bookingsMade: one(
+      "SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND created_at >= ? AND created_at < ?",
+      clinicId, dayStart, dayEnd,
+    ),
+    appointmentsToday: one(
+      "SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND status != 'cancelled'",
+      clinicId, date,
+    ),
+    noShows: one(
+      "SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND status = 'no_show'",
+      clinicId, date,
+    ),
+    unanswered: one(
+      "SELECT COUNT(*) AS n FROM handovers WHERE clinic_id = ? AND created_at >= ? AND created_at < ?",
+      clinicId, dayStart, dayEnd,
+    ),
+  };
+}
+
+export function claimSummary(db: Db, clinicId: string, date: string): boolean {
+  return db.prepare("INSERT OR IGNORE INTO summaries_sent (clinic_id, date) VALUES (?, ?)").run(clinicId, date).changes === 1;
+}

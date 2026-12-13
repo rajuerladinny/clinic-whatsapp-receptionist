@@ -1,0 +1,52 @@
+import { z } from "zod";
+
+const time = z.string().regex(/^\d{2}:\d{2}$/, "use HH:MM, 24-hour");
+const day = z.array(z.tuple([time, time])).default([]);
+
+// Everything the receptionist knows about one clinic. Filled in from the
+// one-page form the clinic completes during setup (see clinics/example-clinic.json).
+export const ClinicProfile = z.object({
+  id: z.string().regex(/^[a-z0-9-]+$/, "lowercase letters, numbers and dashes"),
+  name: z.string(),
+  doctorName: z.string(),
+  speciality: z.string().default(""),
+  // WhatsApp phone number ID from Meta (not the phone number itself).
+  phoneNumberId: z.string(),
+  // Optional per-clinic access token, if the clinic's WhatsApp account has its own.
+  accessToken: z.string().optional(),
+  // Staff phone numbers (with country code, digits only) that get alerts and summaries.
+  staffPhones: z.array(z.string().regex(/^\d{10,15}$/)).default([]),
+  address: z.string(),
+  mapLink: z.string().default(""),
+  phone: z.string().default(""),
+  timezone: z.string().default("Asia/Kolkata"),
+  fees: z.string().default(""),
+  services: z.array(z.string()).default([]),
+  faq: z.array(z.object({ q: z.string(), a: z.string() })).default([]),
+  extraNotes: z.string().default(""),
+  // Opening hours per weekday: list of [start, end] ranges in clinic local time.
+  hours: z.object({
+    mon: day, tue: day, wed: day, thu: day, fri: day, sat: day, sun: day,
+  }),
+  holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).default([]),
+  slotMinutes: z.number().int().min(5).max(120).default(15),
+  patientsPerSlot: z.number().int().min(1).max(10).default(1),
+  bookingDaysAhead: z.number().int().min(1).max(90).default(14),
+  // Reminder and summary times (clinic local hour, 0-23).
+  eveningReminderHour: z.number().int().min(0).max(23).default(19),
+  dailySummaryHour: z.number().int().min(0).max(23).default(21),
+  // How long the bot stays quiet in a chat after staff take over or reply.
+  botPauseHours: z.number().min(1).max(72).default(12),
+  // Secret key for the clinic dashboard link. Long and random.
+  dashboardKey: z.string().min(16),
+  // Names of the approved WhatsApp message templates (see docs/SETUP-GUIDE.md).
+  templates: z.object({
+    language: z.string().default("en"),
+    reminder: z.string().default("appointment_reminder"),
+    staffAlert: z.string().default("staff_alert"),
+    dailySummary: z.string().default("daily_summary"),
+  }).default({ language: "en", reminder: "appointment_reminder", staffAlert: "staff_alert", dailySummary: "daily_summary" }),
+});
+
+export type ClinicProfile = z.infer<typeof ClinicProfile>;
+export type Weekday = keyof ClinicProfile["hours"];

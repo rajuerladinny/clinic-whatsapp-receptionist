@@ -1,0 +1,141 @@
+import { type MessagesClient, FALLBACK_REPLY_HI, runReceptionist } from "./ai.js";
+import type { ClinicProfile } from "./clinic.js";
+import { config } from "./config.js";
+import {
+  type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, getAppointment,
+  getOrCreatePatient, markSeen, recentMessages, setAppointmentStatus, setPausedUntil, touchInbound,
+} from "./db.js";
+import { friendly } from "./time.js";
+import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
+
+export interface AppCtx {
+  db: Db;
+  sender: WhatsAppSender;
+  ai: MessagesClient;
+  now?: () => number;
+  log?: (msg: string, err?: unknown) => void;
+}
+
+const HOUR = 60 * 60 * 1000;
+const PAUSE_KINDS = new Set(["patient_request", "urgent", "complaint"]);
+const MEDIA_LABEL: Record<string, string> = {
+  audio: "voice note", image: "photo", video: "video", document: "document", location: "location", contacts: "contact",
+};
+
+const chains = new Map<string, Promise<void>>();
+/** Handle messages from one chat one at a time, in order. */
+function serial(key: string, job: () => Promise<void>): Promise<void> {
+  const next = (chains.get(key) ?? Promise.resolve()).then(job, job);
+  chains.set(key, next.finally(() => { if (chains.get(key) === next) chains.delete(key); }));
+  return next;
+}
+
+export function dashboardLink(clinic: ClinicProfile, waId?: string): string {
+  const base = `${config.publicBaseUrl}/dashboard/${clinic.id}`;
+  return waId ? `${base}/chat/${waId}?k=${clinic.dashboardKey}` : `${base}?k=${clinic.dashboardKey}`;
+}
+
+export async function handleEvent(ctx: AppCtx, ev: InboundEvent): Promise<void> {
+  const clinic = clinicByPhoneNumberId(ctx.db, ev.phoneNumberId);
+  if (!clinic) {
+    ctx.log?.(`No clinic for phone_number_id ${ev.phoneNumberId}; ignoring`);
+    return;
+  }
+  if (!markSeen(ctx.db, ev.id)) return; // duplicate delivery
+  const waId = ev.kind === "echo" ? ev.to : ev.from;
+  await serial(`${clinic.id}:${waId}`, () =>
+    ev.kind === "echo" ? handleEcho(ctx, clinic, ev) : handleMessage(ctx, clinic, ev),
+  );
+}
+
+/** Staff replied from the WhatsApp Business app: record it and let staff carry on. */
+async function handleEcho(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "echo" }>) {
+  const now = ctx.now?.() ?? Date.now();
+  getOrCreatePatient(ctx.db, clinic.id, ev.to);
+  addMessage(ctx.db, clinic.id, ev.to, "staff", ev.text, now);
+  setPausedUntil(ctx.db, clinic.id, ev.to, now + clinic.botPauseHours * HOUR);
+}
+
+async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "message" }>) {
+  const { db } = ctx;
+  const now = ctx.now?.() ?? Date.now();
+  const waId = ev.from;
+  const patient = getOrCreatePatient(db, clinic.id, waId, ev.name);
+  touchInbound(db, clinic.id, waId, now);
+
+  // Buttons from reminders: "CONFIRM:<id>" and "RESCHEDULE:<id>".
+  let text = (ev.text ?? "").trim();
+  if (ev.buttonPayload) {
+    const [action, idStr] = ev.buttonPayload.split(":");
+    const appt = getAppointment(db, Number(idStr));
+    const mine = appt && appt.clinic_id === clinic.id && appt.wa_id === waId;
+    if (action === "CONFIRM" && mine && (appt.status === "booked" || appt.status === "confirmed")) {
+      setAppointmentStatus(db, appt.id, "confirmed");
+      addMessage(db, clinic.id, waId, "patient", `[Confirmed appointment #${appt.id}]`, now);
+      await reply(ctx, clinic, waId, `Dhanyavaad! ✅ Aapka appointment confirm hai: *${friendly(appt.date, appt.time)}*. / Your appointment is confirmed. See you!`);
+      return;
+    }
+    if (action === "RESCHEDULE" && mine) {
+      text = `I want to reschedule my appointment #${appt.id} (${appt.patient_name}, ${friendly(appt.date, appt.time)}).`;
+    }
+  }
+
+  if (!text) {
+    const label = MEDIA_LABEL[ev.type];
+    if (!label) return; // stickers, reactions and other events need no reply
+    addMessage(db, clinic.id, waId, "patient", `[${label}]`, now);
+    if (patient.paused_until > now) return;
+    await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", `Patient sent a ${label}. Please check and call back.`);
+    await reply(ctx, clinic, waId,
+      `Abhi main ${label} nahi dekh/sun sakti. 🙏 Kripya apna sawaal type karein, ya clinic team aapko jaldi call karegi.\n(I can't open ${label}s yet. Please type your question, or the clinic team will call you.)`);
+    return;
+  }
+
+  addMessage(db, clinic.id, waId, "patient", text.slice(0, 2000), now);
+  if (patient.paused_until > now) return; // staff are handling this chat
+
+  if (countBotRepliesSince(db, clinic.id, waId, now - HOUR) >= config.aiMaxRepliesPerPatientPerHour) {
+    ctx.log?.(`Rate limit reached for ${clinic.id}:${waId}`);
+    return;
+  }
+
+  let result;
+  try {
+    result = await runReceptionist({
+      client: ctx.ai, db, clinic, waId, history: recentMessages(db, clinic.id, waId, 20), now,
+    });
+  } catch (err) {
+    ctx.log?.("AI error", err);
+    result = { reply: FALLBACK_REPLY_HI, handovers: [{ kind: "unanswered", reason: "AI service error" }], booked: [], cancelled: [] };
+  }
+
+  if (result.reply) await reply(ctx, clinic, waId, result.reply);
+  for (const h of result.handovers) {
+    await raiseHandover(ctx, clinic, waId, patient.name, h.kind, h.reason);
+    if (PAUSE_KINDS.has(h.kind)) setPausedUntil(db, clinic.id, waId, now + clinic.botPauseHours * HOUR);
+  }
+}
+
+async function reply(ctx: AppCtx, clinic: ClinicProfile, waId: string, text: string) {
+  try {
+    await ctx.sender.sendText(clinic, waId, text);
+    addMessage(ctx.db, clinic.id, waId, "bot", text, ctx.now?.() ?? Date.now());
+  } catch (err) {
+    ctx.log?.(`Send failed to ${waId}`, err);
+  }
+}
+
+export async function raiseHandover(
+  ctx: AppCtx, clinic: ClinicProfile, waId: string, name: string | null, kind: string, reason: string,
+) {
+  addHandover(ctx.db, clinic.id, waId, kind, reason);
+  const who = name ? `${name} (+${waId})` : `+${waId}`;
+  const label = kind === "urgent" ? `URGENT: ${reason}` : reason;
+  for (const staff of clinic.staffPhones) {
+    try {
+      await ctx.sender.sendTemplate(clinic, staff, clinic.templates.staffAlert, [who, label, dashboardLink(clinic, waId)]);
+    } catch (err) {
+      ctx.log?.(`Staff alert failed to ${staff}`, err);
+    }
+  }
+}

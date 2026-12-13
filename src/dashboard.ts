@@ -70,7 +70,7 @@ export function dashboardRouter(ctx: AppCtx): express.Router {
 
     const appts = appointmentsOn(ctx.db, clinic.id, date);
     const apptRows = appts.map((a) => `<tr>
-      <td><b>${esc(friendly(a.date, a.time).split(", ")[1])}</b></td>
+      <td><b>${esc(friendly(a.date, a.time).split(", ").at(-1))}</b></td>
       <td>${esc(a.patient_name)}<br><a class="muted" href="${link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? `<br><span class="muted">${esc(a.reason)}</span>` : ""}</td>
       <td>${statusTag(a.status)}<br>${(["attended", "no_show", "cancelled"] as const)
         .filter((s) => s !== a.status)

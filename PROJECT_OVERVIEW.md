@@ -1,0 +1,67 @@
+# Project Overview — Clinic WhatsApp AI Receptionist
+
+A short map of the codebase. For setup, features and limitations, see [README.md](README.md).
+
+> **Status:** Development prototype. Use the fictional demo clinic (*Smile Dental Clinic*, id `smile-dental-demo`) until live testing is done.
+
+## What it is
+
+An Express app that answers clinic patients on WhatsApp with Claude, books appointments, sends reminders, and gives clinic staff a dashboard.
+
+- **Patients** chat on WhatsApp in Hindi, Hinglish or English, book, confirm and reschedule.
+- **Clinic staff** get alerts and a nightly summary on WhatsApp, and use the dashboard to see bookings and take over chats.
+- **You (the operator)** add clinics from a JSON file and run one server for all of them.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Web server | Node.js 22, TypeScript (run with tsx), Express 5 |
+| AI | Claude Haiku 5.5 via `@anthropic-ai/sdk`, manual tool-use loop, low effort |
+| Messaging | WhatsApp Cloud API (Meta), webhook + Graph API |
+| Storage | SQLite via better-sqlite3 (WAL mode) |
+| Validation | zod (clinic files) |
+| Tests / CI | Vitest, GitHub Actions |
+| Hosting | Render (blueprint in `render.yaml`) |
+
+## Directory layout
+
+```
+clinic-whatsapp-receptionist/
+├── src/                  # The app
+├── scripts/add-clinic.ts # Add or update a clinic from a JSON file
+├── clinics/              # Clinic files (only the example is committed)
+├── tests/                # Vitest suite with fake Claude and fake WhatsApp
+├── docs/                 # WhatsApp template wording, screenshots
+├── .github/workflows/    # CI
+└── render.yaml           # Render deployment
+```
+
+## Source files
+
+| File | Purpose |
+|---|---|
+| `src/index.ts` | Starts the server and the scheduler |
+| `src/config.ts` | Environment variables |
+| `src/server.ts` | Routes: `/webhook`, `/dashboard`, `/demo`, `/health` |
+| `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), signature check, webhook parsing |
+| `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
+| `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
+| `src/booking.ts` | Free slots, booking in a transaction, cancelling |
+| `src/scheduler.ts` | Reminders and nightly summary |
+| `src/dashboard.ts` | Staff web pages |
+| `src/db.ts` | SQLite schema and queries |
+| `src/clinic.ts` | Clinic file format |
+| `src/time.ts` | Clinic-local dates and times |
+
+## Data
+
+| Table | Holds |
+|---|---|
+| `clinics` | Clinic profile JSON, keyed by id and WhatsApp phone number ID |
+| `patients` | One row per clinic and WhatsApp number; name, bot pause, last message time |
+| `messages` | Chat history (patient, bot, staff, system) |
+| `appointments` | Date, time, status, reminder flags |
+| `handovers` | Chats that need staff, open or resolved |
+| `seen_messages` | WhatsApp message ids already handled |
+| `summaries_sent` | Which nightly summaries went out |

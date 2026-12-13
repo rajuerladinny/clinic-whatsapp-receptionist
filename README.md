@@ -1,82 +1,252 @@
-# Clinic WhatsApp AI receptionist
+# Clinic WhatsApp AI Receptionist — MVP
 
-A WhatsApp receptionist for small clinics in India. It replies to patients 24x7 in Hindi,
-Hinglish or English, books appointments, sends reminders, hands chats to clinic staff, and
-sends the doctor a summary every night.
+[![CI](https://github.com/rajuerladinny/clinic-whatsapp-receptionist/actions/workflows/ci.yml/badge.svg)](https://github.com/rajuerladinny/clinic-whatsapp-receptionist/actions/workflows/ci.yml)
+[![Node.js 22+](https://img.shields.io/badge/node-22%2B-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Express](https://img.shields.io/badge/Express-000000.svg?logo=express&logoColor=white)](https://expressjs.com/)
+[![AI: Claude Haiku 5.5](https://img.shields.io/badge/AI-Claude%20Haiku%205.5-d97757.svg)](#how-it-works)
+[![WhatsApp Cloud API](https://img.shields.io/badge/WhatsApp-Cloud%20API-25D366.svg?logo=whatsapp&logoColor=white)](https://developers.facebook.com/documentation/business-messaging/whatsapp/about-the-platform)
+[![Languages: Hindi · Hinglish · English](https://img.shields.io/badge/replies-Hindi%20%C2%B7%20Hinglish%20%C2%B7%20English-0b6e4f.svg)](#key-safeguards)
+[![Status: prototype](https://img.shields.io/badge/status-prototype-orange.svg)](#important-limitations)
 
-> Status: MVP. Tested with automated tests and a demo mode. Not yet tried against a live
-> WhatsApp number or the live Claude API; do that first (see "Going live").
+A WhatsApp receptionist for small clinics in India. It replies to patients **24x7 in Hindi, Hinglish or English**, books appointments into the clinic's real timings, reminds patients before their visit, hands anything it can't answer to clinic staff, and sends the doctor a summary every night.
 
-## What it does
+| Clinic dashboard (on the receptionist's phone) | A patient booking on WhatsApp, as staff see it |
+|---|---|
+| ![Clinic dashboard: today's appointments, chats that need attention](docs/images/dashboard.png) | ![A Hinglish chat where the bot books a 5 PM appointment](docs/images/chat.png) |
 
-| Feature | How |
-| --- | --- |
-| Instant replies 24x7 | Claude (`claude-haiku-5-5`) answers using the clinic's profile file only. Never gives medical advice; emergencies are told to call 108. |
-| Booking | Claude checks real free slots (clinic hours, holidays, slot length) and books, reschedules or cancels through tools. |
-| Reminders | Evening before (default 7 PM) and 2 hours before, with Confirm / Reschedule buttons. Uses free interactive buttons if the patient wrote in the last 24 hours, otherwise the `appointment_reminder` template. |
-| Hand-over to staff | Claude alerts staff when it cannot answer, the patient wants a person, or it is urgent. Staff can take over from the dashboard, or just reply from the WhatsApp Business app (coexistence): the bot then stays quiet in that chat for 12 hours. |
-| Nightly summary | One WhatsApp message to the doctor: enquiries, bookings, no-shows, chats needing attention, tomorrow's count. |
-| Clinic dashboard | Mobile web page: appointments by day (mark Came / No-show / Cancel), chats needing attention, chat view with Take over and Reply. |
-| Demo chat | `/demo/<clinic-id>` looks like WhatsApp and runs the real bot, but sends nothing to real phones. For sales visits. |
+> **Status:** Development prototype. The 25 automated tests pass using a stand-in for Claude and for WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done.
 
-Voice notes and photos are not understood yet: the bot asks the patient to type and alerts staff.
+**What it does:** Answers questions about timings, fees, address and services from the clinic's own details only, books, reschedules and cancels appointments, sends reminders with Confirm and Reschedule buttons, alerts staff when a person is needed, and sends the doctor a nightly WhatsApp summary. Staff get a mobile web dashboard to see the day's bookings, mark Came or No-show, take over chats and reply.
 
-## Run it on your computer
+**Technology:** Node.js 22 · TypeScript · Express · SQLite (better-sqlite3) · Claude Haiku 5.5 via the Anthropic SDK · WhatsApp Cloud API · Render.
 
-Needs Node.js 22 or newer.
+**Who it's for:** Single-doctor and two-doctor clinics (dentists, skin, physio, child and eye clinics) where patients already message on WhatsApp and the receptionist is busy or has gone home.
+
+Example clinic: **Smile Dental Clinic** ([clinics/example-clinic.json](clinics/example-clinic.json)). All names and numbers in this repository are fictional.
+
+**▶ Try it without WhatsApp:** set `DEMO_MODE=true` and open `/demo/smile-dental-demo`. The page looks like a WhatsApp chat and runs the real receptionist, but sends nothing to real phones. Use it on sales visits to show doctors how it works.
+
+## How it works
+
+### System overview
+
+Meta sends every WhatsApp message to the app's webhook. The app looks up the clinic by its WhatsApp number, asks Claude for a reply, and Claude uses tools to check free slots and book. A scheduler that runs every minute sends reminders and the nightly summary. Staff use a web dashboard protected by a secret link.
+
+```mermaid
+flowchart TB
+    subgraph Phones["WhatsApp"]
+        PT["Patient<br/>Asks, books, confirms"]
+        ST["Clinic staff<br/>Alerts, nightly summary,<br/>replies from the Business app"]
+    end
+
+    subgraph API["Express app: src/"]
+        W["Webhook<br/>server.ts, whatsapp.ts"]
+        H["Message handler<br/>handler.ts"]
+        AI["Receptionist brain<br/>ai.ts"]
+        B["Booking rules<br/>booking.ts"]
+        S["Scheduler, every minute<br/>scheduler.ts"]
+        D["Staff dashboard<br/>dashboard.ts"]
+    end
+
+    M["Meta WhatsApp Cloud API"]
+    C["Claude Haiku 5.5<br/>Anthropic API"]
+    DB[("SQLite<br/>Clinics, patients, chats,<br/>appointments, hand-overs")]
+
+    PT <--> M
+    ST <--> M
+    M -->|webhook| W --> H --> AI
+    AI <-->|tool calls| C
+    AI --> B --> DB
+    H --> DB
+    S --> DB
+    S -->|reminders, summary| M
+    H -->|replies, staff alerts| M
+    D --> DB
+```
+
+| Part | What it does |
+|---|---|
+| Webhook (`/webhook`) | Receives messages from Meta, checks Meta's signature, replies 200 straight away, then handles each message in order per chat. Duplicate deliveries are ignored. |
+| Receptionist brain | Claude Haiku 5.5 with the clinic's details in its instructions and five tools: check free slots, book, list my appointments, cancel, hand over to staff. |
+| Booking rules | Free slots come from the clinic's hours, holidays, slot length and patients per slot, never from the AI's guess. Bookings run in a database transaction so two patients can't take the same slot. |
+| Scheduler | Every minute: evening-before and 2-hour reminders, and the nightly summary at the clinic's chosen hour. Safe to run repeatedly; each message goes once. |
+| Staff dashboard | `/dashboard/<clinic>?k=<key>`: appointments by day, chats that need attention, chat view with Take over, Hand back and Reply. |
+| SQLite | The single source of truth. On Render it lives on a small persistent disk. |
+
+### Flow 1: A patient asks or books
+
+The receptionist answers only from the clinic's details. For bookings it must check real free slots first, then ask for the patient's name, then book.
+
+```mermaid
+flowchart TB
+    A["Patient: 'kal appointment milega?'"] --> B{"Is staff handling<br/>this chat?"}
+    B -- Yes --> Q["Bot stays quiet<br/>message saved for staff"]
+    B -- No --> C["Claude reads the chat<br/>and the clinic's details"]
+    C --> D{"What is needed?"}
+    D -- Question --> E["Answer from clinic details<br/>same language as patient"]
+    D -- Booking --> F["check_available_slots<br/>offer up to 4 times"]
+    F --> G["Patient picks a time<br/>and gives a name"]
+    G --> H["book_appointment<br/>confirm day, date, time"]
+    D -- "Not in clinic details,<br/>wants a person, urgent" --> I["handover_to_staff<br/>'Doctor ki team aapko jaldi call karegi'"]
+```
+
+### Flow 2: Reminders and confirmations
+
+```mermaid
+flowchart TB
+    A["Appointment booked"] --> B["Evening before, 7 PM<br/>reminder with Confirm / Reschedule"]
+    B --> C["2 hours before<br/>second reminder"]
+    B --> D{"Patient wrote in<br/>the last 24 hours?"}
+    D -- Yes --> E["Free interactive buttons"]
+    D -- No --> F["Approved template<br/>appointment_reminder"]
+    E --> G{"Patient taps"}
+    F --> G
+    G -- Confirm --> H["Marked Confirmed ✅"]
+    G -- Reschedule --> I["Claude offers new times,<br/>books the new one, cancels the old"]
+```
+
+### Flow 3: Hand-over to staff
+
+```mermaid
+flowchart TB
+    A["Claude can't answer, patient asks for a person,<br/>complaint, emergency, or a voice note arrives"] --> B["Hand-over saved<br/>shown under Needs attention"]
+    B --> C["staff_alert template to staff phones<br/>with a link to the chat"]
+    C --> D{"How staff reply"}
+    D -- "Dashboard: Take over" --> E["Bot paused for this chat<br/>staff reply from the dashboard"]
+    D -- "WhatsApp Business app<br/>(coexistence)" --> F["Reply seen as an echo<br/>bot steps aside for 12 hours"]
+    E --> G["Hand back to bot"]
+```
+
+### Flow 4: Nightly summary for the doctor
+
+At 9 PM clinic time (configurable), each staff phone gets one `daily_summary` message: patients who messaged, new bookings, today's appointments, no-shows, chats that needed the team, tomorrow's count, and the dashboard link.
+
+### Key safeguards
+
+- **No medical advice.** The receptionist never diagnoses, names medicines or reads reports. It offers an appointment instead.
+- **Emergencies go to 108.** Chest pain, breathing trouble, heavy bleeding and similar messages get "call 108 or go to the nearest hospital", and staff are alerted as urgent.
+- **No guessing.** Anything not in the clinic's details goes to staff. Free slots always come from the booking rules, never from the AI.
+- **Patients only touch their own bookings.** Cancel, confirm and reschedule check that the appointment belongs to the WhatsApp number asking.
+- **Staff stay in control.** Staff can take over any chat; a reply from the WhatsApp Business app pauses the bot automatically.
+- **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
+- **Cost guard.** At most 30 AI replies per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
+- **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
+
+For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md).
+
+## Roadmap
+
+- [x] 24x7 replies in Hindi, Hinglish and English from the clinic's details
+- [x] Booking, rescheduling and cancelling against real clinic hours
+- [x] Evening-before and 2-hour reminders with Confirm and Reschedule
+- [x] Hand-over to staff, including WhatsApp Business app coexistence
+- [x] Nightly summary for the doctor
+- [x] Mobile staff dashboard and WhatsApp-style demo page
+- [x] Render blueprint and CI tests
+- [ ] First run against the live Claude API and a Meta test number
+- [ ] Voice-note understanding (Hindi and regional languages)
+- [ ] Google review request after a visit
+- [ ] Follow-up reminders ("your 6-month check-up is due")
+- [ ] Payment link for advance booking
+- [ ] Regional languages beyond Hindi
+- [ ] Separate calendars per doctor (Multi-doctor plan)
+- [ ] Individual staff logins instead of a shared dashboard link
+
+## Features
+
+- Patient chat on WhatsApp in the patient's own language and script
+- Real-slot booking: clinic hours per weekday, holidays, slot length, patients per slot, booking window, 30-minute minimum notice
+- One booking per patient name per day; reschedule = book new, cancel old
+- Reminders with buttons; templates used only when WhatsApp requires them
+- Hand-over kinds: unanswered, patient request, urgent, complaint
+- Voice notes, photos and documents: polite "please type" reply plus a staff alert
+- Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
+- Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
+- Demo page that never sends real messages
+
+## Run the demo
+
+Requires Node.js 22+.
 
 ```bash
 npm install
-cp .env.example .env          # add ANTHROPIC_API_KEY; leave WHATSAPP_TOKEN empty for demo mode
+cp .env.example .env          # add ANTHROPIC_API_KEY; keep WHATSAPP_TOKEN empty
 npm run add-clinic -- clinics/example-clinic.json
 node --env-file=.env node_modules/.bin/tsx src/index.ts
-# open http://localhost:3000/demo/smile-dental-demo
 ```
 
-`npm test` runs the automated tests (they use a fake Claude and a fake WhatsApp, so no keys are needed).
-`npm run typecheck` checks types.
+Open http://localhost:3000/demo/smile-dental-demo and chat. The dashboard link is printed by `add-clinic`.
+
+### Demo mode
+
+With `WHATSAPP_TOKEN` empty the app is in **demo mode**: outgoing messages are saved and printed, never sent. `DEMO_MODE=true` also turns on the `/demo/<clinic-id>` chat page, which uses its own in-memory outbox so it never touches real phones, even when WhatsApp is live. Without `ANTHROPIC_API_KEY`, every reply is the polite fallback and a staff alert, so you can still click through the flow.
+
+### Deploy on Render
+
+`render.yaml` sets up a Starter web service in Singapore with a 1 GB disk for the database. On Render: **New → Blueprint →** this repository, then fill in `ANTHROPIC_API_KEY` and `PUBLIC_BASE_URL`. Add clinics from Render's **Shell** tab with `npm run add-clinic -- clinics/<file>.json`.
 
 ## Add a clinic
 
-1. Copy `clinics/example-clinic.json` to `clinics/<clinic-id>.json` and fill it in from the clinic's one-page form.
-   Put the clinic's WhatsApp **phone number ID** (from Meta, not the phone number) in `phoneNumberId`,
-   and a long random `dashboardKey` (for example from `openssl rand -hex 16`).
-2. Run `npm run add-clinic -- clinics/<clinic-id>.json`. It prints the dashboard link to give the clinic.
-   Running it again with the same id updates the clinic.
+1. Copy `clinics/example-clinic.json` to `clinics/<clinic-id>.json` and fill it in from the clinic's one-page form: name, doctor, address and map link, fees, services, FAQs, hours per weekday, holidays, slot length, staff phones.
+2. Set `phoneNumberId` to the clinic's WhatsApp **phone number ID** from Meta (not the phone number) and `dashboardKey` to a long random value (`openssl rand -hex 16`).
+3. Run `npm run add-clinic -- clinics/<clinic-id>.json`. Run it again after any change.
 
-Clinic files hold the dashboard key, so do not commit real clinics' files to a public place.
+Real clinic files are ignored by git because they hold the dashboard key.
 
-## Going live
+## Going live on WhatsApp
 
-1. Deploy: on Render, New > Blueprint > this repo (`render.yaml`). Set `ANTHROPIC_API_KEY`, `PUBLIC_BASE_URL`,
-   and later `WHATSAPP_TOKEN` and `WHATSAPP_APP_SECRET`. Add the clinic with Render's Shell tab.
-2. Meta: create an app with the WhatsApp product, add the clinic's number, create a permanent
-   System User token with `whatsapp_business_messaging` and `whatsapp_business_management`.
-3. Webhook: callback URL `https://<your-app>/webhook`, verify token = `WHATSAPP_VERIFY_TOKEN`.
-   Subscribe to `messages` (and `smb_message_echoes` if the clinic uses coexistence with the Business app).
-4. Submit the three templates in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
-5. Test with your own phone before switching the clinic on. Set `DEMO_MODE=false` once you do not need the demo page.
+1. In Meta's developer dashboard, create a Business app with the WhatsApp product. Start with Meta's free test number.
+2. Create a permanent System User token with `whatsapp_business_messaging` and `whatsapp_business_management`, and set `WHATSAPP_TOKEN` and `WHATSAPP_APP_SECRET` on Render.
+3. Webhook URL: `https://<your-app>/webhook`, verify token: the value of `WHATSAPP_VERIFY_TOKEN`. Subscribe to `messages`, and to `smb_message_echoes` for clinics using the WhatsApp Business app (coexistence).
+4. Submit the three Utility templates in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
+5. Add an Indian payment method in Meta so billing is in rupees (required for India from 1 January 2027).
+6. Test from your own phone before switching a clinic on.
 
-Using a provider (BSP) instead of Meta directly: if it exposes the Cloud API format, set `WHATSAPP_API_BASE`
-to its URL. Otherwise only `src/whatsapp.ts` (sending and webhook parsing) needs a new adapter.
+**Using a provider (BSP) instead of Meta directly:** if it speaks the Cloud API format, point `WHATSAPP_API_BASE` at it. Otherwise only `src/whatsapp.ts` needs a new adapter.
 
-## Code map
+## Verify
 
-| File | Purpose |
-| --- | --- |
-| `src/server.ts` | HTTP routes: webhook, dashboard, demo page, health |
-| `src/handler.ts` | What happens when a patient message arrives |
-| `src/ai.ts` | Claude prompt, tools and tool loop |
-| `src/booking.ts` | Free slots, booking, cancelling |
-| `src/scheduler.ts` | Reminders and nightly summary (runs every minute) |
-| `src/dashboard.ts` | Clinic staff web pages |
-| `src/whatsapp.ts` | Sending messages and reading Meta webhooks |
-| `src/db.ts` | SQLite storage |
-| `src/clinic.ts` | Clinic profile format |
+```bash
+npm test            # 25 tests: booking, conversation flow, reminders, summary, webhook, dashboard, demo
+npm run typecheck
+```
 
-## Costs to watch
+Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp outbox, so no keys or network are needed. CI runs both on every push.
 
-- Claude Haiku 5.5: about Rs 0.03 to 0.05 per reply. `AI_MAX_REPLIES_PER_PATIENT_PER_HOUR` caps abuse.
-- WhatsApp: replies to patients are service messages (first 1,000 a month per number free in India);
-  reminder templates are utility messages. Reminders use free buttons when the chat window is open.
-- Render Starter plan plus a 1 GB disk.
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | | Claude API key |
+| `AI_MODEL` | `claude-haiku-5-5` | Model for replies |
+| `AI_MAX_REPLIES_PER_PATIENT_PER_HOUR` | `30` | Cost guard |
+| `WHATSAPP_TOKEN` | empty (demo mode) | Cloud API access token |
+| `WHATSAPP_APP_SECRET` | | Checks Meta's webhook signature |
+| `WHATSAPP_VERIFY_TOKEN` | `change-me` | Webhook verification word |
+| `WHATSAPP_API_BASE` | `https://graph.facebook.com/v24.0` | Meta or a compatible provider |
+| `PUBLIC_BASE_URL` | `http://localhost:3000` | Used in dashboard links sent to staff |
+| `DATABASE_PATH` | `./data/receptionist.db` | SQLite file |
+| `DEMO_MODE` | `false` | Turns on `/demo/<clinic-id>` |
+
+Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, template names) live in the clinic file.
+
+## Running costs
+
+| Item | Estimate |
+|---|---|
+| Claude Haiku 5.5 | about ₹0.03 to ₹0.05 per reply |
+| WhatsApp replies to patients (service) | first 1,000 a month per number free in India |
+| WhatsApp reminders (utility templates) | about ₹0.12 to ₹0.15 each, free when sent as buttons inside the 24-hour window |
+| Render Starter + 1 GB disk | about $7.25 a month, shared by all clinics |
+
+## Important limitations
+
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. The dashboard uses one secret link per clinic, not individual staff logins, and anyone with the link can see that clinic's chats. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Voice notes and photos are not understood. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+
+## Next steps
+
+1. Deploy to Render and run the demo page with a real Claude key.
+2. Connect a Meta test number and chat from your own phone.
+3. Get the three templates approved.
+4. Onboard the first clinic and watch the first week of chats closely.

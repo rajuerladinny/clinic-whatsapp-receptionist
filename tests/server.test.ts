@@ -46,7 +46,9 @@ describe("dashboard", () => {
   it("needs the clinic key", async () => {
     const s = setup();
     const base = await start(s);
-    expect((await fetch(`${base}/dashboard/${s.clinic.id}`)).status).toBe(403);
+    const none = await fetch(`${base}/dashboard/${s.clinic.id}`, { redirect: "manual" });
+    expect(none.status).toBe(303);
+    expect(none.headers.get("location")).toContain(`/dashboard/${s.clinic.id}/login`);
     const ok = await fetch(`${base}/dashboard/${s.clinic.id}?k=${s.clinic.dashboardKey}`);
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain("Smile Dental Clinic");

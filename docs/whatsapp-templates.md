@@ -28,7 +28,7 @@ Body:
 Patient {{1}} needs the clinic team: {{2}}. Open the chat: {{3}}
 ```
 
-Sample values: `Amit (+919811111111)`, `Asked about insurance`, `https://your-app.onrender.com/dashboard/clinic/chat/919811111111?k=...`
+Sample values: `Amit (+919811111111)`, `Asked about insurance`, `https://your-app.onrender.com/dashboard/clinic/chat/919811111111`
 
 ## 3. `daily_summary` (sent to the doctor every night)
 
@@ -38,6 +38,6 @@ Body:
 Daily summary for {{1}}: {{2}} patients messaged, {{3}} new bookings, {{4}} appointments today, {{5}} no-shows, {{6}} chats need your team. Tomorrow: {{7}} appointments. Dashboard: {{8}}
 ```
 
-Sample values: `Wed 16 Dec`, `14`, `6`, `11`, `1`, `2`, `9`, `https://your-app.onrender.com/dashboard/clinic?k=...`
+Sample values: `Wed 16 Dec`, `14`, `6`, `11`, `1`, `2`, `9`, `https://your-app.onrender.com/dashboard/clinic`
 
 After approval, `npm run preflight -- <clinic-id>` confirms each template is approved and has the number of values and buttons the app sends (it needs `businessAccountId` in the clinic file).

@@ -15,7 +15,7 @@ A WhatsApp receptionist for small clinics in India. It replies to patients **24x
 |---|---|
 | ![Clinic dashboard: today's appointments, chats that need attention](docs/images/dashboard.png) | ![A Hinglish chat where the bot books a 5 PM appointment](docs/images/chat.png) |
 
-> **Status:** Development prototype. The 36 automated tests pass using a stand-in for Claude and for WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done; [docs/GO-LIVE.md](docs/GO-LIVE.md) is the checklist for the first live test.
+> **Status:** Development prototype. The 54 automated tests pass using a stand-in for Claude and for WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done; [docs/GO-LIVE.md](docs/GO-LIVE.md) is the checklist for the first live test.
 
 **What it does:** Answers questions about timings, fees, address and services from the clinic's own details only, books, reschedules and cancels appointments, sends reminders with Confirm and Reschedule buttons, alerts staff when a person is needed, and sends the doctor a nightly WhatsApp summary. Staff get a mobile web dashboard to see the day's bookings, mark Came or No-show, take over chats and reply.
 
@@ -31,7 +31,7 @@ Example clinic: **Smile Dental Clinic** ([clinics/example-clinic.json](clinics/e
 
 ### System overview
 
-Meta sends every WhatsApp message to the app's webhook. The app looks up the clinic by its WhatsApp number, asks Claude for a reply, and Claude uses tools to check free slots and book. A scheduler that runs every minute sends reminders and the nightly summary. Staff use a web dashboard protected by a secret link.
+Meta sends every WhatsApp message to the app's webhook. The app looks up the clinic by its WhatsApp number, asks Claude for a reply, and Claude uses tools to check free slots and book. A scheduler that runs every minute sends reminders and the nightly summary. Staff sign in to a web dashboard with their own mobile number and password.
 
 ```mermaid
 flowchart TB
@@ -71,7 +71,7 @@ flowchart TB
 | Receptionist brain | Claude Haiku 5.5 with the clinic's details in its instructions and five tools: check free slots, book, list my appointments, cancel, hand over to staff. |
 | Booking rules | Free slots come from the clinic's hours, holidays, slot length and patients per slot, never from the AI's guess. Bookings run in a database transaction so two patients can't take the same slot. |
 | Scheduler | Every minute: evening-before and 2-hour reminders, and the nightly summary at the clinic's chosen hour. Safe to run repeatedly; each message goes once. |
-| Staff dashboard | `/dashboard/<clinic>?k=<key>`: appointments by day, chats that need attention, chat view with Take over, Hand back and Reply. |
+| Staff dashboard | `/dashboard/<clinic>`: personal sign-in for each owner and staff member, appointments by day, chats that need attention, chat view with Take over, Hand back and Reply, and an activity log of who did what. |
 | SQLite | The single source of truth. On Render it lives on a small persistent disk. |
 
 ### Flow 1: A patient asks or books
@@ -130,6 +130,7 @@ At 9 PM clinic time (configurable), each staff phone gets one `daily_summary` me
 - **Patients only touch their own bookings.** Cancel, confirm and reschedule check that the appointment belongs to the WhatsApp number asking.
 - **Staff stay in control.** Staff can take over any chat; a reply from the WhatsApp Business app pauses the bot automatically.
 - **Failed deliveries are visible.** When WhatsApp reports that a reminder or reply was not delivered, it is logged and noted in the patient's chat on the dashboard.
+- **Personal sign-ins.** Each owner and staff member has their own sign-in (scrypt-hashed password, 30-day session cookie that scripts can't read, CSRF checks on every form, 5 wrong tries lock the number for 15 minutes). The activity log shows who marked a visit, cancelled, replied or took over a chat. Removing a person or sending them a new sign-in link signs them out everywhere.
 - **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
 - **Cost guard.** At most 30 AI replies per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
 - **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
@@ -145,6 +146,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Nightly summary for the doctor
 - [x] Mobile staff dashboard and WhatsApp-style demo page
 - [x] Render blueprint and CI tests
+- [x] Personal staff sign-ins with an activity log, instead of a shared dashboard link
 - [ ] First run against the live Claude API and a Meta test number
 - [ ] Voice-note understanding (Hindi and regional languages)
 - [ ] Google review request after a visit
@@ -152,7 +154,6 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [ ] Payment link for advance booking
 - [ ] Regional languages beyond Hindi
 - [ ] Separate calendars per doctor (Multi-doctor plan)
-- [ ] Individual staff logins instead of a shared dashboard link
 
 ## Features
 
@@ -163,6 +164,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Hand-over kinds: unanswered, patient request, urgent, complaint
 - Voice notes, photos and documents: polite "please type" reply plus a staff alert
 - Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
+- Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; activity log of who did what
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
 - Demo page that never sends real messages
 
@@ -177,7 +179,7 @@ npm run add-clinic -- clinics/example-clinic.json
 node --env-file=.env node_modules/.bin/tsx src/index.ts
 ```
 
-Open http://localhost:3000/demo/smile-dental-demo and chat. The dashboard link is printed by `add-clinic`.
+Open http://localhost:3000/demo/smile-dental-demo and chat. The dashboard link is printed by `add-clinic`; it works until the clinic sets up personal sign-ins (`npm run add-staff`).
 
 ### Demo mode
 
@@ -192,8 +194,9 @@ With `WHATSAPP_TOKEN` empty the app is in **demo mode**: outgoing messages are s
 1. Copy `clinics/example-clinic.json` to `clinics/<clinic-id>.json` and fill it in from the clinic's one-page form: name, doctor, address and map link, fees, services, FAQs, hours per weekday, holidays, slot length, staff phones.
 2. Set `phoneNumberId` to the clinic's WhatsApp **phone number ID** from Meta (not the phone number) and `dashboardKey` to a long random value (`openssl rand -hex 16`).
 3. Run `npm run add-clinic -- clinics/<clinic-id>.json`. Run it again after any change.
+4. Create the owner's dashboard sign-in: `npm run add-staff -- <clinic-id> <mobile> "<name>" --owner`. It prints a one-time link (valid 3 days) where they choose a password. The owner then adds the rest of the staff from the dashboard's **Staff** page, and can send each person their link on WhatsApp.
 
-Real clinic files are ignored by git because they hold the dashboard key.
+Real clinic files are ignored by git because they hold the dashboard key. The key opens the dashboard only until the first person sets a password; from then on everyone signs in, and links in WhatsApp alerts no longer carry the key.
 
 ## Going live on WhatsApp
 
@@ -212,7 +215,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 36 tests: booking, conversation flow, reminders, summary, webhook, dashboard, demo, go-live checks
+npm test            # 54 tests: booking, conversation flow, reminders, summary, webhook, dashboard, staff sign-ins, demo, go-live checks
 npm run typecheck
 ```
 
@@ -246,7 +249,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, t
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. The dashboard uses one secret link per clinic, not individual staff logins, and anyone with the link can see that clinic's chats. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Voice notes and photos are not understood. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Voice notes and photos are not understood. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

@@ -9,6 +9,8 @@ import { OutboxSender, parseWebhook, verifySignature } from "./whatsapp.js";
 export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: string } = {}): express.Express {
   const app = express();
   app.disable("x-powered-by");
+  // Render (and most hosts) put one proxy in front: use the real client IP for sign-in limits.
+  app.set("trust proxy", 1);
   // Dashboard links carry the clinic key in the URL: never leak it to other sites,
   // search engines or shared caches.
   app.use((_req, res, next) => {

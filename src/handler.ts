@@ -1,3 +1,4 @@
+import { clinicUsesLogins } from "./auth.js";
 import { type MessagesClient, FALLBACK_REPLY_HI, runReceptionist } from "./ai.js";
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
@@ -30,9 +31,13 @@ function serial(key: string, job: () => Promise<void>): Promise<void> {
   return next;
 }
 
-export function dashboardLink(clinic: ClinicProfile, waId?: string): string {
-  const base = `${config.publicBaseUrl}/dashboard/${clinic.id}`;
-  return waId ? `${base}/chat/${waId}?k=${clinic.dashboardKey}` : `${base}?k=${clinic.dashboardKey}`;
+/**
+ * Dashboard link for WhatsApp alerts and the nightly summary. Once the clinic uses personal
+ * sign-ins the link carries no key: whoever opens it signs in first.
+ */
+export function dashboardLink(db: Db, clinic: ClinicProfile, waId?: string): string {
+  const base = `${config.publicBaseUrl}/dashboard/${clinic.id}${waId ? `/chat/${waId}` : ""}`;
+  return clinicUsesLogins(db, clinic.id) ? base : `${base}?k=${clinic.dashboardKey}`;
 }
 
 export async function handleEvent(ctx: AppCtx, ev: InboundEvent): Promise<void> {
@@ -144,7 +149,7 @@ export async function raiseHandover(
   const label = kind === "urgent" ? `URGENT: ${reason}` : reason;
   for (const staff of clinic.staffPhones) {
     try {
-      await ctx.sender.sendTemplate(clinic, staff, clinic.templates.staffAlert, [who, label, dashboardLink(clinic, waId)]);
+      await ctx.sender.sendTemplate(clinic, staff, clinic.templates.staffAlert, [who, label, dashboardLink(ctx.db, clinic, waId)]);
     } catch (err) {
       ctx.log?.(`Staff alert failed to ${staff}`, err);
     }

@@ -77,6 +77,7 @@ describe("daily summary", () => {
     expect(summaries).toHaveLength(1);
     expect(summaries[0].to).toBe("919800000000");
     // date, enquiries, bookings made, today's appts, no-shows, needs attention, tomorrow, link
+    expect(summaries[0].template!.params[0]).toBe("Wed 16 Dec");
     expect(summaries[0].template!.params.slice(1, 7)).toEqual(["1", "1", "0", "0", "0", "1"]);
   });
 });

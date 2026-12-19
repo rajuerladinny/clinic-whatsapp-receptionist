@@ -107,6 +107,36 @@ CREATE TABLE IF NOT EXISTS seen_messages (
   wa_message_id TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS staff_users (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'staff',
+  password_hash TEXT,
+  setup_token_hash TEXT,
+  setup_expires_at INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  UNIQUE (clinic_id, phone)
+);
+CREATE TABLE IF NOT EXISTS staff_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  clinic_id TEXT NOT NULL,
+  csrf TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  user_id INTEGER,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS activity_clinic ON activity (clinic_id, id);
 CREATE TABLE IF NOT EXISTS summaries_sent (
   clinic_id TEXT NOT NULL,
   date TEXT NOT NULL,

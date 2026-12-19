@@ -5,6 +5,7 @@ import fs from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { ClinicProfile } from "../src/clinic.js";
 import { config } from "../src/config.js";
+import { clinicUsesLogins, listStaff } from "../src/auth.js";
 import { clinicById, openDb } from "../src/db.js";
 import { type CheckResult, runPreflight } from "../src/preflight.js";
 import { CloudApiSender } from "../src/whatsapp.js";
@@ -18,6 +19,7 @@ if (!target) {
 }
 
 let clinic: ClinicProfile | undefined;
+let signIns: CheckResult | undefined;
 if (target.endsWith(".json")) {
   const parsed = ClinicProfile.safeParse(JSON.parse(fs.readFileSync(target, "utf8")));
   if (!parsed.success) {
@@ -27,11 +29,16 @@ if (target.endsWith(".json")) {
   }
   clinic = parsed.data;
 } else {
-  clinic = clinicById(openDb(config.databasePath), target);
+  const db = openDb(config.databasePath);
+  clinic = clinicById(db, target);
   if (!clinic) {
     console.error(`No clinic "${target}" in ${config.databasePath}. Pass the clinic file instead, or run npm run add-clinic first.`);
     process.exit(1);
   }
+  const owners = listStaff(db, clinic.id).filter((u) => u.role === "owner" && u.password_hash).length;
+  signIns = clinicUsesLogins(db, clinic.id) && owners
+    ? { level: "ok", name: "Dashboard sign-ins", detail: `${listStaff(db, clinic.id).length} person(s), ${owners} owner(s)` }
+    : { level: "warn", name: "Dashboard sign-ins", detail: `none yet: staff share one link. Create the owner's sign-in with npm run add-staff -- ${clinic.id} <mobile> "<name>" --owner` };
 }
 
 const claude = new Anthropic(config.anthropicApiKey ? { apiKey: config.anthropicApiKey } : {});
@@ -40,6 +47,8 @@ const results: CheckResult[] = await runPreflight(
   { ...config },
   clinic,
 );
+
+if (signIns) results.push(signIns);
 
 if (sendTest) {
   try {

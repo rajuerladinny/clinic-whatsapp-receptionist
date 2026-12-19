@@ -46,8 +46,18 @@ Add these on Render. Don't paste them in chat or commit them to the repository.
 | `PUBLIC_BASE_URL` | `https://<your-app>.onrender.com` |
 | `DEMO_MODE` | `false` once a real clinic is live (it keeps `/demo` public) |
 
-Then load the clinic from Render's **Shell** tab: `npm run add-clinic -- clinics/<clinic>.json`.
-The command prints the dashboard link to send to the clinic.
+Then, from Render's **Shell** tab, load the clinic and create the owner's dashboard sign-in:
+
+```bash
+npm run add-clinic -- clinics/<clinic>.json
+npm run add-staff -- <clinic-id> <doctor's mobile> "Dr Name" --owner
+```
+
+`add-staff` prints a one-time link (valid 3 days). The doctor opens it on their phone and
+chooses a password. From then on the shared dashboard link stops working, and the doctor adds
+the receptionist and other staff from the dashboard's **Staff** page (a **Send on WhatsApp**
+button sends each person their link). If someone forgets their password or loses their phone,
+the owner taps **New sign-in link** for them: the old password and sign-ins stop at once.
 
 ## 4. Run the checks
 
@@ -81,7 +91,7 @@ Message the clinic number and check each of these. Watch the dashboard and the R
 - [ ] "Chest pain" gets the 108 / hospital message and an URGENT staff alert, and the bot goes quiet in that chat.
 - [ ] Asking for medicine advice is politely refused.
 - [ ] A voice note gets the "please type" reply and a staff alert.
-- [ ] Take over a chat on the dashboard, reply from there, then hand it back.
+- [ ] Take over a chat on the dashboard, reply from there, then hand it back. The **Staff** page's activity log shows your name on each step.
 - [ ] Book a slot 3+ hours ahead and check the reminder arrives with Confirm and Reschedule. Tap Confirm.
 - [ ] The nightly summary arrives at `dailySummaryHour`.
 
@@ -94,7 +104,7 @@ approved in the clinic's language, or a staff phone that is not a test recipient
 1. Add the clinic's real number to the same WhatsApp account (or move it there with
    coexistence, so staff keep using the Business app), update `phoneNumberId`, run
    `add-clinic` and `preflight` again.
-2. Show the staff the dashboard link on their phone, and how to take over a chat.
+2. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
 3. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 

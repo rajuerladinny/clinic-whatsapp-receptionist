@@ -80,7 +80,7 @@ export async function sendDailySummary(ctx: AppCtx, clinic: ClinicProfile, date:
     String(s.noShows),
     String(s.unanswered),
     String(tomorrow),
-    dashboardLink(clinic),
+    dashboardLink(ctx.db, clinic),
   ];
   for (const staff of clinic.staffPhones) {
     try {

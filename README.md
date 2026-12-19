@@ -15,7 +15,7 @@ A WhatsApp receptionist for small clinics in India. It replies to patients **24x
 |---|---|
 | ![Clinic dashboard: today's appointments, chats that need attention](docs/images/dashboard.png) | ![A Hinglish chat where the bot books a 5 PM appointment](docs/images/chat.png) |
 
-> **Status:** Development prototype. The 25 automated tests pass using a stand-in for Claude and for WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done.
+> **Status:** Development prototype. The 36 automated tests pass using a stand-in for Claude and for WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done; [docs/GO-LIVE.md](docs/GO-LIVE.md) is the checklist for the first live test.
 
 **What it does:** Answers questions about timings, fees, address and services from the clinic's own details only, books, reschedules and cancels appointments, sends reminders with Confirm and Reschedule buttons, alerts staff when a person is needed, and sends the doctor a nightly WhatsApp summary. Staff get a mobile web dashboard to see the day's bookings, mark Came or No-show, take over chats and reply.
 
@@ -129,6 +129,7 @@ At 9 PM clinic time (configurable), each staff phone gets one `daily_summary` me
 - **No guessing.** Anything not in the clinic's details goes to staff. Free slots always come from the booking rules, never from the AI.
 - **Patients only touch their own bookings.** Cancel, confirm and reschedule check that the appointment belongs to the WhatsApp number asking.
 - **Staff stay in control.** Staff can take over any chat; a reply from the WhatsApp Business app pauses the bot automatically.
+- **Failed deliveries are visible.** When WhatsApp reports that a reminder or reply was not delivered, it is logged and noted in the patient's chat on the dashboard.
 - **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
 - **Cost guard.** At most 30 AI replies per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
 - **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
@@ -201,14 +202,17 @@ Real clinic files are ignored by git because they hold the dashboard key.
 3. Webhook URL: `https://<your-app>/webhook`, verify token: the value of `WHATSAPP_VERIFY_TOKEN`. Subscribe to `messages`, and to `smb_message_echoes` for clinics using the WhatsApp Business app (coexistence).
 4. Submit the three Utility templates in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
 5. Add an Indian payment method in Meta so billing is in rupees (required for India from 1 January 2027).
-6. Test from your own phone before switching a clinic on.
+6. Run `npm run preflight -- <clinic-id>`. It checks the settings, the token and phone number ID, the webhook subscription, the three templates and the Claude key, without sending anything.
+7. Test from your own phone before switching a clinic on.
+
+The full checklist, with the test script for your phone and what to measure in a two-week pilot, is in [docs/GO-LIVE.md](docs/GO-LIVE.md).
 
 **Using a provider (BSP) instead of Meta directly:** if it speaks the Cloud API format, point `WHATSAPP_API_BASE` at it. Otherwise only `src/whatsapp.ts` needs a new adapter.
 
 ## Verify
 
 ```bash
-npm test            # 25 tests: booking, conversation flow, reminders, summary, webhook, dashboard, demo
+npm test            # 36 tests: booking, conversation flow, reminders, summary, webhook, dashboard, demo, go-live checks
 npm run typecheck
 ```
 

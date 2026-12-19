@@ -50,6 +50,10 @@ describe("dashboard", () => {
     const ok = await fetch(`${base}/dashboard/${s.clinic.id}?k=${s.clinic.dashboardKey}`);
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain("Smile Dental Clinic");
+    // The key is in the URL: it must not leak to other sites, search engines or caches.
+    expect(ok.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    expect(ok.headers.get("x-robots-tag")).toContain("noindex");
   });
 });
 

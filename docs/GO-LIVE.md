@@ -1,0 +1,112 @@
+# Going live: the first pilot clinic
+
+A step-by-step checklist for the first real test: first your own phone on Meta's free test
+number, then one friendly clinic for two weeks. Do the steps in order. `npm run preflight`
+checks most of them for you.
+
+## 1. Before you start
+
+- [ ] The server runs on Render (see the README) and `https://<your-app>/health` answers.
+- [ ] You have a Claude API key from platform.claude.com (Settings > API keys).
+- [ ] You have a Meta Business account and a Meta developer app with the **WhatsApp** product.
+- [ ] The clinic agrees to a two-week trial, and you have filled in their clinic file
+      (copy `clinics/example-clinic.json`). Ask the doctor to check every fee, timing and FAQ:
+      the bot only knows what is in this file.
+
+## 2. Meta setup
+
+1. **Start with Meta's free test number.** In the app dashboard, WhatsApp > API Setup, add
+   your own phone as a test recipient. Move to the clinic's real number only after step 5.
+2. **Permanent token.** In Business Settings > System users, create a system user, give it
+   the app and the WhatsApp account, and generate a token with `whatsapp_business_messaging`
+   and `whatsapp_business_management`. The temporary token on the API Setup page expires in
+   24 hours, so don't use it.
+3. **IDs.** From WhatsApp > API Setup, copy the **Phone number ID** into the clinic file as
+   `phoneNumberId`, and the **WhatsApp Business Account ID** as `businessAccountId`.
+4. **Webhook.** WhatsApp > Configuration: callback URL `https://<your-app>/webhook`, verify
+   token = the server's `WHATSAPP_VERIFY_TOKEN`. Subscribe to the `messages` field, and to
+   `smb_message_echoes` if the clinic also uses the WhatsApp Business app on its phone.
+5. **Templates.** Submit the three Utility templates in
+   [whatsapp-templates.md](whatsapp-templates.md). Approval usually takes minutes to a day.
+   The app sends exactly 3, 3 and 8 values and 2 quick-reply buttons on the reminder;
+   preflight checks the approved versions match.
+6. **Billing.** Add a payment method in Meta (an Indian one, so billing is in rupees).
+   Templates to patients cost money outside the 24-hour chat window; replies inside it are free.
+
+## 3. Server settings (Render > Environment)
+
+Add these on Render. Don't paste them in chat or commit them to the repository.
+
+| Setting | Value |
+|---|---|
+| `WHATSAPP_TOKEN` | the system user token |
+| `WHATSAPP_APP_SECRET` | App settings > Basic > App secret |
+| `WHATSAPP_VERIFY_TOKEN` | a long random word (Render can generate it) |
+| `ANTHROPIC_API_KEY` | your Claude key |
+| `PUBLIC_BASE_URL` | `https://<your-app>.onrender.com` |
+| `DEMO_MODE` | `false` once a real clinic is live (it keeps `/demo` public) |
+
+Then load the clinic from Render's **Shell** tab: `npm run add-clinic -- clinics/<clinic>.json`.
+The command prints the dashboard link to send to the clinic.
+
+## 4. Run the checks
+
+From Render's Shell tab, where the settings above are already set:
+
+```bash
+npm run preflight -- <clinic-id>
+```
+
+It checks the settings, that Meta accepts the token and phone number ID, that your app is
+subscribed to the WhatsApp account (without that, no message ever reaches the server), that
+all three templates are approved and match what the app sends, that the server is live with
+the same verify token, and that the Claude key works for the configured model. It spends no
+Claude tokens and sends nothing.
+
+When it says "Ready for a live test", send one real staff alert to your own phone:
+
+```bash
+npm run preflight -- <clinic-id> --send-test=91XXXXXXXXXX
+```
+
+## 5. Test from your own phone (about 30 minutes)
+
+Message the clinic number and check each of these. Watch the dashboard and the Render log while you do.
+
+- [ ] "Hi" in English, "namaste" in Hindi (Devanagari) and "kal appointment milega?" in Hinglish get replies in the same language.
+- [ ] Fees, timings, address and an FAQ answer match the clinic file exactly.
+- [ ] A question the file doesn't answer ("do you take insurance?") is not guessed: you get "the team will call you" and a staff alert arrives.
+- [ ] Book for tomorrow, give a name, and see it on the dashboard.
+- [ ] Ask to move it, then cancel it. The dashboard follows.
+- [ ] "Chest pain" gets the 108 / hospital message and an URGENT staff alert, and the bot goes quiet in that chat.
+- [ ] Asking for medicine advice is politely refused.
+- [ ] A voice note gets the "please type" reply and a staff alert.
+- [ ] Take over a chat on the dashboard, reply from there, then hand it back.
+- [ ] Book a slot 3+ hours ahead and check the reminder arrives with Confirm and Reschedule. Tap Confirm.
+- [ ] The nightly summary arrives at `dailySummaryHour`.
+
+Anything WhatsApp fails to deliver shows in the Render log as "WhatsApp delivery failed", and
+in the patient's chat on the dashboard. The most common causes are a template that is not
+approved in the clinic's language, or a staff phone that is not a test recipient yet.
+
+## 6. Switch on the clinic
+
+1. Add the clinic's real number to the same WhatsApp account (or move it there with
+   coexistence, so staff keep using the Business app), update `phoneNumberId`, run
+   `add-clinic` and `preflight` again.
+2. Show the staff the dashboard link on their phone, and how to take over a chat.
+3. For the first week, read every chat on the dashboard each evening. Note wrong or weak
+   answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
+
+**To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo
+mode, sends nothing, and the clinic's WhatsApp works as before for staff.
+
+## 7. What to measure in the two weeks
+
+These numbers are what will convince the doctor to keep paying:
+
+- Patients who messaged, and how many after clinic hours.
+- Bookings made by the bot, and how many of those patients came.
+- No-shows compared with before (ask the clinic for a rough figure).
+- How often staff had to step in, and why.
+- Any wrong answer. Each one is a fix to the clinic file or the prompt.

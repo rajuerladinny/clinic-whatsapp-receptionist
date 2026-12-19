@@ -30,6 +30,7 @@ An Express app that answers clinic patients on WhatsApp with Claude, books appoi
 clinic-whatsapp-receptionist/
 ├── src/                  # The app
 ├── scripts/add-clinic.ts # Add or update a clinic from a JSON file
+├── scripts/preflight.ts  # Go-live checks for one clinic (docs/GO-LIVE.md)
 ├── clinics/              # Clinic files (only the example is committed)
 ├── tests/                # Vitest suite with fake Claude and fake WhatsApp
 ├── docs/                 # WhatsApp template wording, screenshots
@@ -44,7 +45,8 @@ clinic-whatsapp-receptionist/
 | `src/index.ts` | Starts the server and the scheduler |
 | `src/config.ts` | Environment variables |
 | `src/server.ts` | Routes: `/webhook`, `/dashboard`, `/demo`, `/health` |
-| `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), signature check, webhook parsing |
+| `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), signature check, webhook parsing (messages, staff echoes, failed deliveries) |
+| `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
 | `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
 | `src/booking.ts` | Free slots, booking in a transaction, cancelling |

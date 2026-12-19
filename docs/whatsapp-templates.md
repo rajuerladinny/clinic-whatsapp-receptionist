@@ -39,3 +39,5 @@ Daily summary for {{1}}: {{2}} patients messaged, {{3}} new bookings, {{4}} appo
 ```
 
 Sample values: `Wed 16 Dec`, `14`, `6`, `11`, `1`, `2`, `9`, `https://your-app.onrender.com/dashboard/clinic?k=...`
+
+After approval, `npm run preflight -- <clinic-id>` confirms each template is approved and has the number of values and buttons the app sends (it needs `businessAccountId` in the clinic file).

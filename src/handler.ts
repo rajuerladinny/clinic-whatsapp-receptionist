@@ -3,7 +3,7 @@ import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
   type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, getAppointment,
-  getOrCreatePatient, markSeen, recentMessages, setAppointmentStatus, setPausedUntil, touchInbound,
+  getOrCreatePatient, getPatient, markSeen, recentMessages, setAppointmentStatus, setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
 import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
@@ -42,10 +42,21 @@ export async function handleEvent(ctx: AppCtx, ev: InboundEvent): Promise<void> 
     return;
   }
   if (!markSeen(ctx.db, ev.id)) return; // duplicate delivery
+  if (ev.kind === "failed") return handleFailed(ctx, clinic, ev);
   const waId = ev.kind === "echo" ? ev.to : ev.from;
   await serial(`${clinic.id}:${waId}`, () =>
     ev.kind === "echo" ? handleEcho(ctx, clinic, ev) : handleMessage(ctx, clinic, ev),
   );
+}
+
+/**
+ * A message we sent was not delivered. Log it, and note it in the patient's chat so staff
+ * see it on the dashboard (staff numbers get no chat of their own, so only the log has it).
+ */
+function handleFailed(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "failed" }>) {
+  ctx.log?.(`WhatsApp delivery failed for ${clinic.id} to +${ev.to}: (${ev.code}) ${ev.title}`);
+  if (!ev.to || clinic.staffPhones.includes(ev.to) || !getPatient(ctx.db, clinic.id, ev.to)) return;
+  addMessage(ctx.db, clinic.id, ev.to, "system", `WhatsApp could not deliver the last message (${ev.code}: ${ev.title}). Please call the patient.`, ctx.now?.() ?? Date.now());
 }
 
 /** Staff replied from the WhatsApp Business app: record it and let staff carry on. */

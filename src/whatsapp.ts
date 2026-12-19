@@ -120,7 +120,9 @@ export type InboundEvent =
       text?: string;
       buttonPayload?: string;
     }
-  | { kind: "echo"; phoneNumberId: string; to: string; id: string; timestamp: number; text: string };
+  | { kind: "echo"; phoneNumberId: string; to: string; id: string; timestamp: number; text: string }
+  /** WhatsApp could not deliver one of our messages (e.g. template not approved, number not on WhatsApp). */
+  | { kind: "failed"; phoneNumberId: string; to: string; id: string; timestamp: number; code: string; title: string };
 
 /** Turns a Cloud API webhook body into simple events. Unknown shapes are ignored. */
 export function parseWebhook(body: any): InboundEvent[] {
@@ -156,6 +158,21 @@ export function parseWebhook(body: any): InboundEvent[] {
             ev.text = String(reply?.title ?? "");
           }
           events.push(ev);
+        }
+        // Delivery receipts. Only failures matter: they are the only way to learn that a
+        // reminder or staff alert never arrived (Meta accepts the send, then fails it later).
+        for (const st of value.statuses ?? []) {
+          if (st?.status !== "failed") continue;
+          const err = st.errors?.[0] ?? {};
+          events.push({
+            kind: "failed",
+            phoneNumberId,
+            to: String(st.recipient_id ?? ""),
+            id: `failed:${String(st.id)}`,
+            timestamp: Number(st.timestamp) * 1000 || Date.now(),
+            code: String(err.code ?? "unknown"),
+            title: String(err.error_data?.details ?? err.title ?? err.message ?? "Message failed").slice(0, 200),
+          });
         }
       }
 

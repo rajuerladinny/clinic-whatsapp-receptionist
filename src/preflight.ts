@@ -1,0 +1,162 @@
+// Go-live checks: is this server, this clinic and this WhatsApp account ready for real
+// patients? Run with `npm run preflight -- <clinic-id>` (see docs/GO-LIVE.md).
+// Every check only reads, except the optional test alert, which sends one template.
+import type { ClinicProfile } from "./clinic.js";
+
+export type Level = "ok" | "warn" | "fail";
+export interface CheckResult { level: Level; name: string; detail: string }
+
+export interface PreflightEnv {
+  publicBaseUrl: string;
+  whatsappToken: string;
+  whatsappAppSecret: string;
+  whatsappVerifyToken: string;
+  whatsappApiBase: string;
+  anthropicApiKey: string;
+  aiModel: string;
+  demoMode: boolean;
+}
+
+export interface PreflightDeps {
+  fetch: typeof fetch;
+  /** Checks the Claude key and that the model can be used (no tokens are spent). */
+  checkModel: (model: string) => Promise<void>;
+}
+
+/** Template name -> the number of {{n}} values and quick-reply buttons the app sends. */
+export function expectedTemplates(clinic: ClinicProfile): { name: string; params: number; quickReplies: number }[] {
+  return [
+    { name: clinic.templates.reminder, params: 3, quickReplies: 2 },
+    { name: clinic.templates.staffAlert, params: 3, quickReplies: 0 },
+    { name: clinic.templates.dailySummary, params: 8, quickReplies: 0 },
+  ];
+}
+
+export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckResult[] {
+  const out: CheckResult[] = [];
+  const add = (level: Level, name: string, detail: string) => out.push({ level, name, detail });
+
+  if (!/^https:\/\//.test(env.publicBaseUrl) || /localhost|127\.0\.0\.1/.test(env.publicBaseUrl)) {
+    add("fail", "PUBLIC_BASE_URL", `"${env.publicBaseUrl}" must be the public https address of this server (Meta and staff links use it).`);
+  } else add("ok", "PUBLIC_BASE_URL", env.publicBaseUrl);
+
+  add(env.whatsappToken ? "ok" : "fail", "WHATSAPP_TOKEN", env.whatsappToken ? "set" : "missing: the server is in demo mode and sends nothing.");
+  add(env.whatsappAppSecret ? "ok" : "fail", "WHATSAPP_APP_SECRET", env.whatsappAppSecret ? "set" : "missing: the live server refuses every webhook without it.");
+  if (!env.whatsappVerifyToken || env.whatsappVerifyToken === "change-me") {
+    add("fail", "WHATSAPP_VERIFY_TOKEN", "still the default; set a long random word and type the same in Meta's webhook settings.");
+  } else add("ok", "WHATSAPP_VERIFY_TOKEN", "set");
+  add(env.anthropicApiKey ? "ok" : "warn", "ANTHROPIC_API_KEY", env.anthropicApiKey ? "set" : "not set here; fine only if the server signs in to Claude another way.");
+  if (env.demoMode) add("warn", "DEMO_MODE", "on: /demo/<clinic> is public. Fine for sales visits; turn it off once a real clinic is live.");
+
+  if (clinic.staffPhones.length === 0) add("fail", "Staff phones", "none: nobody would get hand-over alerts or the nightly summary.");
+  else add("ok", "Staff phones", clinic.staffPhones.map((p) => `+${p}`).join(", "));
+  const openDays = Object.values(clinic.hours).filter((d) => d.length > 0).length;
+  add(openDays ? "ok" : "fail", "Opening hours", openDays ? `${openDays} day(s) a week` : "no open days: nothing can be booked.");
+  if (/example|change|replace|sample|test|1234/i.test(clinic.dashboardKey) || clinic.dashboardKey.length < 24) {
+    add("fail", "Dashboard key", "looks like a sample or is short; use 24+ random characters (e.g. `openssl rand -hex 16`).");
+  } else add("ok", "Dashboard key", "long and random-looking");
+  if (/smile dental|example/i.test(clinic.name) || clinic.phoneNumberId === "000000000000000") {
+    add("warn", "Clinic details", `"${clinic.name}" looks like the demo clinic. Replace it with the real clinic's details.`);
+  }
+  return out;
+}
+
+async function graph(deps: PreflightDeps, env: PreflightEnv, token: string, path: string): Promise<any> {
+  const res = await deps.fetch(`${env.whatsappApiBase}/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+  return body;
+}
+
+export async function checkWhatsApp(deps: PreflightDeps, env: PreflightEnv, clinic: ClinicProfile): Promise<CheckResult[]> {
+  const out: CheckResult[] = [];
+  const token = clinic.accessToken || env.whatsappToken;
+  if (!token) return out;
+
+  try {
+    const n = await graph(deps, env, token, `${clinic.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`);
+    out.push({ level: "ok", name: "Phone number", detail: `${n.display_phone_number ?? "?"} (${n.verified_name ?? "no name"}), quality ${n.quality_rating ?? "unknown"}` });
+    if (n.quality_rating === "RED") out.push({ level: "warn", name: "Quality rating", detail: "RED: Meta may limit this number. Check WhatsApp Manager first." });
+  } catch (err) {
+    out.push({ level: "fail", name: "Phone number", detail: `Meta refused phone_number_id ${clinic.phoneNumberId} with this token: ${(err as Error).message}` });
+    return out;
+  }
+
+  if (!clinic.businessAccountId) {
+    out.push({ level: "warn", name: "Templates", detail: "add businessAccountId (WhatsApp Business Account ID) to the clinic file so preflight can check templates and webhooks." });
+    return out;
+  }
+
+  try {
+    const subs = await graph(deps, env, token, `${clinic.businessAccountId}/subscribed_apps`);
+    out.push((subs.data ?? []).length
+      ? { level: "ok", name: "Webhook subscription", detail: "your app is subscribed to this WhatsApp account" }
+      : { level: "fail", name: "Webhook subscription", detail: `no app is subscribed, so no patient message will reach the server. POST ${env.whatsappApiBase}/${clinic.businessAccountId}/subscribed_apps once with the token.` });
+  } catch (err) {
+    out.push({ level: "fail", name: "Webhook subscription", detail: (err as Error).message });
+  }
+
+  let templates: any[] = [];
+  try {
+    templates = (await graph(deps, env, token, `${clinic.businessAccountId}/message_templates?fields=name,status,language,components&limit=250`)).data ?? [];
+  } catch (err) {
+    out.push({ level: "fail", name: "Templates", detail: `could not list templates: ${(err as Error).message}` });
+    return out;
+  }
+  for (const want of expectedTemplates(clinic)) {
+    const name = `Template ${want.name} (${clinic.templates.language})`;
+    const t = templates.find((x) => x.name === want.name && x.language === clinic.templates.language);
+    if (!t) { out.push({ level: "fail", name, detail: "not found. Submit it as in docs/whatsapp-templates.md." }); continue; }
+    if (t.status !== "APPROVED") { out.push({ level: "fail", name, detail: `status ${t.status}; it must be APPROVED before going live.` }); continue; }
+    const body = (t.components ?? []).find((c: any) => c.type === "BODY")?.text ?? "";
+    const params = new Set(String(body).match(/\{\{\d+\}\}/g) ?? []).size;
+    const quickReplies = ((t.components ?? []).find((c: any) => c.type === "BUTTONS")?.buttons ?? [])
+      .filter((b: any) => b.type === "QUICK_REPLY").length;
+    if (params !== want.params || quickReplies !== want.quickReplies) {
+      out.push({ level: "fail", name, detail: `has ${params} values and ${quickReplies} quick-reply buttons; the app sends ${want.params} and ${want.quickReplies}. Every send would fail.` });
+    } else out.push({ level: "ok", name, detail: "approved, values and buttons match" });
+  }
+  return out;
+}
+
+export async function checkServer(deps: PreflightDeps, env: PreflightEnv): Promise<CheckResult[]> {
+  const out: CheckResult[] = [];
+  if (!/^https:\/\//.test(env.publicBaseUrl)) return out;
+  try {
+    const health: any = await (await deps.fetch(`${env.publicBaseUrl}/health`)).json();
+    out.push(health?.whatsapp === "live"
+      ? { level: "ok", name: "Server /health", detail: "running, WhatsApp live" }
+      : { level: "fail", name: "Server /health", detail: "running but in demo mode: set WHATSAPP_TOKEN on the server and restart it." });
+  } catch (err) {
+    out.push({ level: "fail", name: "Server /health", detail: `not reachable: ${(err as Error).message}` });
+    return out;
+  }
+  try {
+    const challenge = String(Date.now());
+    const res = await deps.fetch(`${env.publicBaseUrl}/webhook?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(env.whatsappVerifyToken)}&hub.challenge=${challenge}`);
+    out.push(res.ok && (await res.text()) === challenge
+      ? { level: "ok", name: "Webhook verify", detail: "the server accepts this verify token" }
+      : { level: "fail", name: "Webhook verify", detail: "the server's WHATSAPP_VERIFY_TOKEN differs from the one here." });
+  } catch (err) {
+    out.push({ level: "fail", name: "Webhook verify", detail: (err as Error).message });
+  }
+  return out;
+}
+
+export async function checkClaude(deps: PreflightDeps, env: PreflightEnv): Promise<CheckResult[]> {
+  try {
+    await deps.checkModel(env.aiModel);
+    return [{ level: "ok", name: "Claude", detail: `key works and ${env.aiModel} is available` }];
+  } catch (err) {
+    return [{ level: "fail", name: "Claude", detail: `${env.aiModel}: ${(err as Error).message}` }];
+  }
+}
+
+export async function runPreflight(deps: PreflightDeps, env: PreflightEnv, clinic: ClinicProfile): Promise<CheckResult[]> {
+  return [
+    ...checkSettings(env, clinic),
+    ...(await checkWhatsApp(deps, env, clinic)),
+    ...(await checkServer(deps, env)),
+    ...(await checkClaude(deps, env)),
+  ];
+}

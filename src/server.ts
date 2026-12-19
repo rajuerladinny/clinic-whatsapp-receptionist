@@ -9,6 +9,14 @@ import { OutboxSender, parseWebhook, verifySignature } from "./whatsapp.js";
 export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: string } = {}): express.Express {
   const app = express();
   app.disable("x-powered-by");
+  // Dashboard links carry the clinic key in the URL: never leak it to other sites,
+  // search engines or shared caches.
+  app.use((_req, res, next) => {
+    res.set("Referrer-Policy", "no-referrer");
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    res.set("X-Content-Type-Options", "nosniff");
+    next();
+  });
   const appSecret = opts.appSecret ?? config.whatsappAppSecret;
 
   app.get("/health", (_req, res) => {
@@ -44,7 +52,7 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
     }
   });
 
-  app.use("/dashboard", dashboardRouter(ctx));
+  app.use("/dashboard", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, dashboardRouter(ctx));
 
   if (opts.demo ?? config.demoMode) mountDemo(app, ctx);
 

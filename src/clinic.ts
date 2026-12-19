@@ -12,6 +12,9 @@ export const ClinicProfile = z.object({
   speciality: z.string().default(""),
   // WhatsApp phone number ID from Meta (not the phone number itself).
   phoneNumberId: z.string(),
+  // WhatsApp Business Account ID from Meta. Only used by `npm run preflight` to check
+  // that the message templates are approved and that the app is subscribed to webhooks.
+  businessAccountId: z.string().regex(/^\d+$/).optional(),
   // Optional per-clinic access token, if the clinic's WhatsApp account has its own.
   accessToken: z.string().optional(),
   // Staff phone numbers (with country code, digits only) that get alerts and summaries.
@@ -39,7 +42,7 @@ export const ClinicProfile = z.object({
   botPauseHours: z.number().min(1).max(72).default(12),
   // Secret key for the clinic dashboard link. Long and random.
   dashboardKey: z.string().min(16),
-  // Names of the approved WhatsApp message templates (see docs/SETUP-GUIDE.md).
+  // Names of the approved WhatsApp message templates (see docs/whatsapp-templates.md).
   templates: z.object({
     language: z.string().default("en"),
     reminder: z.string().default("appointment_reminder"),

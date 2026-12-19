@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { handleEvent } from "../src/handler.js";
+import { type PreflightEnv, checkServer, checkSettings, checkWhatsApp, runPreflight } from "../src/preflight.js";
+import { recentMessages } from "../src/db.js";
+import { parseWebhook } from "../src/whatsapp.js";
+import { exampleClinic, setup, textEvent } from "./helpers.js";
+
+const env: PreflightEnv = {
+  publicBaseUrl: "https://clinic.example.org",
+  whatsappToken: "tok",
+  whatsappAppSecret: "secret",
+  whatsappVerifyToken: "a-long-random-word",
+  whatsappApiBase: "https://graph.example/v24.0",
+  anthropicApiKey: "key",
+  aiModel: "claude-haiku-5-5",
+  demoMode: false,
+};
+
+const realClinic = () => exampleClinic({
+  name: "Gupta Skin Clinic", phoneNumberId: "123456789012345", businessAccountId: "987654321",
+  dashboardKey: "f3a9c1d27b6e4a0f8c2d5e7b9a1c3d4e",
+});
+
+const template = (name: string, body: string, quickReplies = 0, status = "APPROVED") => ({
+  name, status, language: "en",
+  components: [
+    { type: "BODY", text: body },
+    ...(quickReplies ? [{ type: "BUTTONS", buttons: Array.from({ length: quickReplies }, () => ({ type: "QUICK_REPLY", text: "x" })) }] : []),
+  ],
+});
+
+const goodTemplates = [
+  template("appointment_reminder", "Namaste {{1}}, appointment at {{2}} on {{3}}.", 2),
+  template("staff_alert", "Patient {{1}} needs the clinic team: {{2}}. Open the chat: {{3}}"),
+  template("daily_summary", "{{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}} {{8}}"),
+];
+
+/** A fake Meta Graph API and a fake deployed server. */
+function fakeFetch(opts: { templates?: unknown[]; subscribed?: boolean; phoneOk?: boolean; live?: boolean; verify?: string } = {}) {
+  const calls: string[] = [];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const f = (async (input: string | URL) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("/123456789012345?")) {
+      return opts.phoneOk === false
+        ? json({ error: { message: "Invalid OAuth access token" } }, 401)
+        : json({ display_phone_number: "+91 98000 11111", verified_name: "Gupta Skin Clinic", quality_rating: "GREEN" });
+    }
+    if (url.endsWith("/987654321/subscribed_apps")) return json({ data: opts.subscribed === false ? [] : [{ id: "app" }] });
+    if (url.includes("/987654321/message_templates")) return json({ data: opts.templates ?? goodTemplates });
+    if (url.endsWith("/health")) return json({ ok: true, whatsapp: opts.live === false ? "demo" : "live" });
+    if (url.includes("/webhook?")) {
+      const u = new URL(url);
+      const ok = u.searchParams.get("hub.verify_token") === (opts.verify ?? env.whatsappVerifyToken);
+      return new Response(ok ? u.searchParams.get("hub.challenge") : "", { status: ok ? 200 : 403 });
+    }
+    return json({}, 404);
+  }) as typeof fetch;
+  return { fetch: f, calls };
+}
+
+const deps = (f: ReturnType<typeof fakeFetch>, modelOk = true) => ({
+  fetch: f.fetch,
+  checkModel: async () => { if (!modelOk) throw new Error("model not found"); },
+});
+
+describe("preflight settings", () => {
+  it("flags demo settings, the sample dashboard key and the demo clinic", () => {
+    const r = checkSettings({ ...env, publicBaseUrl: "http://localhost:3000", whatsappToken: "", whatsappVerifyToken: "change-me", demoMode: true }, exampleClinic());
+    const failed = r.filter((x) => x.level === "fail").map((x) => x.name);
+    expect(failed).toEqual(expect.arrayContaining(["PUBLIC_BASE_URL", "WHATSAPP_TOKEN", "WHATSAPP_VERIFY_TOKEN", "Dashboard key"]));
+    expect(r.filter((x) => x.level === "warn").map((x) => x.name)).toEqual(expect.arrayContaining(["DEMO_MODE", "Clinic details"]));
+  });
+
+  it("passes a real clinic", () => {
+    expect(checkSettings(env, realClinic()).filter((x) => x.level !== "ok")).toEqual([]);
+  });
+});
+
+describe("preflight against Meta", () => {
+  it("passes when the number, subscription and all three templates are right", async () => {
+    const r = await runPreflight(deps(fakeFetch()), env, realClinic());
+    expect(r.filter((x) => x.level !== "ok")).toEqual([]);
+    expect(r.map((x) => x.name)).toEqual(expect.arrayContaining([
+      "Phone number", "Webhook subscription", "Template appointment_reminder (en)", "Server /health", "Webhook verify", "Claude",
+    ]));
+  });
+
+  it("catches a pending template, a wrong value count and a missing one", async () => {
+    const templates = [
+      template("appointment_reminder", "Namaste {{1}}, appointment at {{2}} on {{3}}.", 2, "PENDING"),
+      template("staff_alert", "Patient {{1}} needs help: {{2}}"),
+    ];
+    const r = await checkWhatsApp(deps(fakeFetch({ templates })), env, realClinic());
+    const byName = Object.fromEntries(r.map((x) => [x.name, x]));
+    expect(byName["Template appointment_reminder (en)"].detail).toContain("PENDING");
+    expect(byName["Template staff_alert (en)"].detail).toContain("has 2 values");
+    expect(byName["Template daily_summary (en)"].detail).toContain("not found");
+  });
+
+  it("catches an app that is not subscribed and a bad token", async () => {
+    const unsub = await checkWhatsApp(deps(fakeFetch({ subscribed: false })), env, realClinic());
+    expect(unsub.find((x) => x.name === "Webhook subscription")?.level).toBe("fail");
+    const bad = await checkWhatsApp(deps(fakeFetch({ phoneOk: false })), env, realClinic());
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatchObject({ level: "fail", name: "Phone number" });
+  });
+
+  it("asks for the business account ID instead of guessing", async () => {
+    const f = fakeFetch();
+    const r = await checkWhatsApp(deps(f), env, { ...realClinic(), businessAccountId: undefined });
+    expect(r.at(-1)).toMatchObject({ level: "warn", name: "Templates" });
+    expect(f.calls.some((c) => c.includes("message_templates"))).toBe(false);
+  });
+
+  it("catches a server still in demo mode or with another verify token", async () => {
+    const r = await checkServer(deps(fakeFetch({ live: false, verify: "other" })), env);
+    expect(r.map((x) => x.level)).toEqual(["fail", "fail"]);
+  });
+
+  it("reports a Claude key or model problem", async () => {
+    const r = await runPreflight(deps(fakeFetch(), false), env, realClinic());
+    expect(r.find((x) => x.name === "Claude")).toMatchObject({ level: "fail" });
+  });
+});
+
+describe("failed delivery receipts", () => {
+  const failedBody = (s: ReturnType<typeof setup>, to: string) => ({
+    entry: [{ changes: [{ field: "messages", value: {
+      metadata: { phone_number_id: s.clinic.phoneNumberId },
+      statuses: [
+        { id: "wamid.ok", status: "delivered", recipient_id: to, timestamp: "1765860000" },
+        { id: "wamid.bad", status: "failed", recipient_id: to, timestamp: "1765860000",
+          errors: [{ code: 132001, title: "Template name does not exist in the translation", error_data: { details: "template name (appointment_reminder) does not exist in hi" } }] },
+      ],
+    } }] }],
+  });
+
+  it("are parsed, and only failures become events", () => {
+    const s = setup();
+    const events = parseWebhook(failedBody(s, "919811111111"));
+    expect(events).toEqual([expect.objectContaining({ kind: "failed", to: "919811111111", code: "132001" })]);
+    expect(events[0].kind === "failed" && events[0].title).toContain("does not exist in hi");
+  });
+
+  it("show in the patient's chat for staff, once", async () => {
+    const s = setup([{ text: "Namaste!" }]);
+    await handleEvent(s.ctx, textEvent(s.clinic, "919811111111", "hi"));
+    for (const ev of [...parseWebhook(failedBody(s, "919811111111")), ...parseWebhook(failedBody(s, "919811111111"))]) {
+      await handleEvent(s.ctx, ev);
+    }
+    const system = recentMessages(s.db, s.clinic.id, "919811111111", 20).filter((m) => m.sender === "system");
+    expect(system).toHaveLength(1);
+    expect(system[0].body).toContain("132001");
+    expect(s.sender.items).toHaveLength(1); // no reply is sent for a receipt
+  });
+
+  it("for staff numbers or unknown numbers only go to the log", async () => {
+    const s = setup();
+    const logs: string[] = [];
+    s.ctx.log = (m) => logs.push(m);
+    for (const ev of parseWebhook(failedBody(s, s.clinic.staffPhones[0]))) await handleEvent(s.ctx, ev);
+    expect(recentMessages(s.db, s.clinic.id, s.clinic.staffPhones[0], 5)).toEqual([]);
+    expect(logs.join("\n")).toContain("delivery failed");
+  });
+});

@@ -11,43 +11,14 @@ import {
   recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPausedUntil,
 } from "./db.js";
 import type { AppCtx } from "./handler.js";
-import { addDays, friendly, localParts } from "./time.js";
+import { addDays, dayLabel, friendly, localParts } from "./time.js";
+import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
 const HOUR = 60 * 60 * 1000;
 const FAR_FUTURE = 8_000_000_000_000;
 const COOKIE = "staff_session";
 
-export function esc(s: unknown): string {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
-
-function page(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
-<style>
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:#f4f6f5;color:#1d2b24}
-header{background:#0b6e4f;color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
-header a,header button.link{color:#fff}
-main{max-width:760px;margin:0 auto;padding:12px}
-section{background:#fff;border-radius:10px;padding:12px 14px;margin:12px 0;box-shadow:0 1px 2px #0001}
-h1{font-size:18px;margin:0}h2{font-size:16px;margin:0 0 8px}
-table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-top:1px solid #eee;vertical-align:top;font-size:14px}
-.btn{display:inline-block;border:1px solid #0b6e4f;background:#fff;color:#0b6e4f;border-radius:6px;padding:4px 8px;font-size:13px;cursor:pointer;text-decoration:none}
-.btn.main{background:#0b6e4f;color:#fff}.muted{color:#667}.tag{font-size:12px;padding:2px 6px;border-radius:4px;background:#eef}
-.urgent{background:#fde2e1;color:#9b1c1c}.msg{margin:6px 0;padding:8px 10px;border-radius:8px;max-width:85%;white-space:pre-wrap;font-size:14px}
-.patient{background:#fff;border:1px solid #ddd}.bot{background:#dcf8c6;margin-left:auto}.staff{background:#cfe8ff;margin-left:auto}
-.system{background:#eee;font-size:12px}form.inline{display:inline}textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px}
-label{display:block;margin:10px 0 4px;font-size:14px}input[type=text],input[type=tel],input[type=password],select{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #ccc;border-radius:6px}
-.error{background:#fde2e1;color:#9b1c1c;padding:8px 10px;border-radius:6px}.note{background:#fff7d6;padding:8px 10px;border-radius:6px}
-.who{font-size:14px;opacity:.9}button.link{background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
-.copy{word-break:break-all;font-family:ui-monospace,monospace;font-size:13px;background:#f4f6f5;padding:8px;border-radius:6px}
-</style></head><body>${body}</body></html>`;
-}
-
-function statusTag(s: AppointmentStatus): string {
-  const label = { booked: "Booked", confirmed: "Confirmed ✅", cancelled: "Cancelled", attended: "Came", no_show: "No-show" }[s];
-  return `<span class="tag">${label}</span>`;
-}
+export { esc };
 
 /** Who is using the dashboard: a signed-in person, or (until the clinic sets up logins) the shared link. */
 interface Auth { user: StaffUser | null; csrf: string; key: string | null }
@@ -105,14 +76,14 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
   // Every page needs a signed-in person; the shared link still works for clinics without logins.
   r.use("/:clinicId", (req: Request, res: Response, next: NextFunction) => {
     const clinic = clinicById(ctx.db, String(req.params.clinicId));
-    if (!clinic) return void res.status(404).send(page("Not found", "<main><section>Unknown clinic.</section></main>"));
+    if (!clinic) return void res.status(404).send(page("Not found", `<main><section class="card"><p class="empty">Unknown clinic.</p></section></main>`));
     res.locals.clinic = clinic;
     if (req.path === "/login" || req.path.startsWith("/setup/")) return next();
 
     const session = sessionUser(ctx.db, clinic.id, readCookie(req, COOKIE), now());
     if (session) {
       if (req.method === "POST" && !safeEqual(String(req.body?.csrf ?? ""), session.csrf)) {
-        return void res.status(403).send(page("Expired", `<main><section>This page has expired. <a href="/dashboard/${clinic.id}">Open the dashboard again</a> and retry.</section></main>`));
+        return void res.status(403).send(authPage("Page expired", clinic.name, `<h1>This page has expired</h1><p class="muted">Open the dashboard again and retry.</p><p style="margin-top:16px"><a class="btn primary block" href="/dashboard/${clinic.id}">Open the dashboard</a></p>`));
       }
       res.locals.auth = { user: session.user, csrf: session.csrf, key: null } satisfies Auth;
       return next();
@@ -124,28 +95,29 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       res.locals.auth = { user: null, csrf: "", key } satisfies Auth;
       return next();
     }
-    if (req.method !== "GET") return void res.status(403).send(page("Not allowed", "<main><section>Please sign in again.</section></main>"));
+    if (req.method !== "GET") return void res.status(403).send(authPage("Sign in again", clinic.name, `<h1>Please sign in again</h1><p style="margin-top:16px"><a class="btn primary block" href="/dashboard/${clinic.id}/login">Go to sign-in</a></p>`));
     const url = new URL(req.originalUrl, "http://x");
     url.searchParams.delete("k");
     const back = encodeURIComponent(url.pathname + url.search);
     res.redirect(303, `/dashboard/${clinic.id}/login?next=${back}${keyOk ? "&old=1" : ""}`);
   });
 
+
   // ---------- sign in, set password, sign out ----------
 
-  const loginPage = (clinic: ClinicProfile, opts: { next: string; error?: string; note?: string; phone?: string }) =>
-    page(`Sign in · ${clinic.name}`, `<header><h1>${esc(clinic.name)}</h1></header><main><section>
-      <h2>Staff sign-in</h2>
-      ${opts.note ? `<p class="note">${esc(opts.note)}</p>` : ""}${opts.error ? `<p class="error">${esc(opts.error)}</p>` : ""}
+  const loginPage = (clinic: ClinicProfile, o: { next: string; error?: string; note?: string; phone?: string }) =>
+    authPage(`Sign in · ${clinic.name}`, clinic.name, `
+      <h1>Staff sign-in</h1><p class="muted">${esc(clinic.name)} dashboard</p>
+      ${o.note ? `<p class="alert note">${esc(o.note)}</p>` : ""}${o.error ? `<p class="alert error" role="alert">${esc(o.error)}</p>` : ""}
       <form method="post" action="/dashboard/${clinic.id}/login">
-        <input type="hidden" name="next" value="${esc(opts.next)}">
+        <input type="hidden" name="next" value="${esc(o.next)}">
         <label for="phone">Mobile number</label>
-        <input type="tel" id="phone" name="phone" autocomplete="username" required value="${esc(opts.phone ?? "")}" placeholder="98000 11111">
+        <input type="tel" id="phone" name="phone" autocomplete="username" inputmode="tel" required value="${esc(o.phone ?? "")}" placeholder="98000 11111">
         <label for="password">Password</label>
         <input type="password" id="password" name="password" autocomplete="current-password" required>
-        <p><button class="btn main">Sign in</button></p>
+        <p style="margin:18px 0 6px"><button class="btn primary block">Sign in</button></p>
       </form>
-      <p class="muted">Forgot your password? Ask the clinic owner for a new sign-in link.</p></section></main>`);
+      <p class="muted small" style="margin:12px 0 0">Forgot your password? Ask the clinic owner for a new sign-in link.</p>`);
 
   r.get("/:clinicId/login", (req, res) => {
     const clinic = clinicOf(res);
@@ -178,32 +150,38 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     res.redirect(303, next);
   });
 
+  const expiredLink = (clinic: ClinicProfile) => authPage("Link expired", clinic.name, `
+    <h1>This link has expired</h1>
+    <p class="muted">Sign-in links work once, within 3 days. Ask the clinic owner to send you a new one.</p>
+    <p style="margin-top:16px"><a class="btn block" href="/dashboard/${clinic.id}/login">Go to sign-in</a></p>`);
+
+  const setupPage = (clinic: ClinicProfile, user: StaffUser, token: string, error?: string) =>
+    authPage(`Set your password · ${clinic.name}`, clinic.name, `
+      <h1>Namaste ${esc(user.name)}</h1>
+      <p class="muted">Choose a password for the ${esc(clinic.name)} dashboard. You will sign in with your mobile number, +${esc(user.phone)}.</p>
+      ${error ? `<p class="alert error" role="alert">${esc(error)}</p>` : ""}
+      <form method="post" action="/dashboard/${clinic.id}/setup/${esc(token)}">
+        <input type="text" name="username" value="${esc(user.phone)}" autocomplete="username" hidden>
+        <label for="password">New password</label>
+        <input type="password" id="password" name="password" autocomplete="new-password" required minlength="8" aria-describedby="pwhelp">
+        <p id="pwhelp" class="muted small" style="margin:6px 0 0">At least 8 characters. A short sentence is easy to remember.</p>
+        <label for="confirm">Type it again</label>
+        <input type="password" id="confirm" name="confirm" autocomplete="new-password" required minlength="8">
+        <p style="margin:18px 0 0"><button class="btn primary block">Save and open the dashboard</button></p>
+      </form>`);
+
   r.get("/:clinicId/setup/:token", (req, res) => {
     const clinic = clinicOf(res);
     const user = staffBySetupToken(ctx.db, clinic.id, String(req.params.token), now());
-    if (!user) return void res.status(404).send(page("Link expired", `<main><section>This sign-in link has expired or was already used. Ask the clinic owner for a new one.</section></main>`));
+    if (!user) return void res.status(404).send(expiredLink(clinic));
     res.send(setupPage(clinic, user, String(req.params.token)));
   });
-
-  const setupPage = (clinic: ClinicProfile, user: StaffUser, token: string, error?: string) =>
-    page(`Set your password · ${clinic.name}`, `<header><h1>${esc(clinic.name)}</h1></header><main><section>
-      <h2>Namaste ${esc(user.name)}, choose a password</h2>
-      <p class="muted">You will sign in to the clinic dashboard with your mobile number (+${esc(user.phone)}) and this password.</p>
-      ${error ? `<p class="error">${esc(error)}</p>` : ""}
-      <form method="post" action="/dashboard/${clinic.id}/setup/${esc(token)}">
-        <input type="text" name="username" value="${esc(user.phone)}" autocomplete="username" hidden>
-        <label for="password">New password (at least 8 characters)</label>
-        <input type="password" id="password" name="password" autocomplete="new-password" required minlength="8">
-        <label for="confirm">Type it again</label>
-        <input type="password" id="confirm" name="confirm" autocomplete="new-password" required minlength="8">
-        <p><button class="btn main">Save and open the dashboard</button></p>
-      </form></section></main>`);
 
   r.post("/:clinicId/setup/:token", (req, res) => {
     const clinic = clinicOf(res);
     const token = String(req.params.token);
     const user = staffBySetupToken(ctx.db, clinic.id, token, now());
-    if (!user) return void res.status(404).send(page("Link expired", `<main><section>This sign-in link has expired or was already used. Ask the clinic owner for a new one.</section></main>`));
+    if (!user) return void res.status(404).send(expiredLink(clinic));
     const password = String(req.body.password ?? "");
     const problem = password !== String(req.body.confirm ?? "") ? "The two passwords are different." : passwordProblem(password);
     if (problem) return void res.status(400).send(setupPage(clinic, user, token, problem));
@@ -222,16 +200,22 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
 
   // ---------- shared page parts ----------
 
-  const header = (res: Response, title: string, backLink?: string) => {
+  /** Top bar, back link and the shared-link notice for every signed-in page. */
+  const shell = (res: Response, subtitle: string, body: string, back?: { href: string; label: string }) => {
     const clinic = clinicOf(res);
     const auth = authOf(res);
     const nav = navFor(clinic, auth);
     const right = auth.user
-      ? `<span class="who">${esc(auth.user.name)}${auth.user.role === "owner" ? ` · <a href="${nav.link("/staff")}">Staff</a>` : ""} · ${nav.post("/logout", "Sign out", "link")}</span>`
+      ? `<span class="avatar" title="${esc(auth.user.name)}">${esc(initials(auth.user.name))}</span><span class="name-label">${esc(auth.user.name)}</span>
+         ${auth.user.role === "owner" ? `<a href="${nav.link("/staff")}">Staff</a>` : ""}${nav.post("/logout", "Sign out", "")}`
       : "";
-    return `<header><div>${backLink ? `<a href="${backLink}">◀ Back</a> ` : ""}<h1>${esc(title)}</h1></div>${right}</header>
-      ${auth.key ? `<main style="padding-bottom:0"><p class="note">You are using the shared clinic link. Ask the owner to set up personal sign-ins, so the clinic can see who did what.</p></main>` : ""}`;
+    return `${topBar(clinic.name, subtitle, right)}<main>
+      ${back ? `<a class="back" href="${back.href}">← ${esc(back.label)}</a>` : ""}
+      ${auth.key ? `<p class="alert note" style="margin-top:12px">You are using the shared clinic link. Ask the owner to set up personal sign-ins, so the clinic can see who did what.</p>` : ""}
+      ${body}</main>`;
   };
+  const fmtTime = (clinic: ClinicProfile, ms: number) =>
+    new Date(ms).toLocaleString("en-IN", { timeZone: clinic.timezone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
   // ---------- day view ----------
 
@@ -243,33 +227,51 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : today;
 
     const appts = appointmentsOn(ctx.db, clinic.id, date);
-    const apptRows = appts.map((a) => `<tr>
-      <td><b>${esc(friendly(a.date, a.time).split(", ").at(-1))}</b></td>
-      <td>${esc(a.patient_name)}<br><a class="muted" href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? `<br><span class="muted">${esc(a.reason)}</span>` : ""}</td>
-      <td>${statusTag(a.status)}<br>${(["attended", "no_show", "cancelled"] as const)
-        .filter((s) => s !== a.status)
-        .map((s) => nav.post(`/appointments/${a.id}/status`, actionLabel[s], "btn",
-          `<input type="hidden" name="status" value="${s}"><input type="hidden" name="date" value="${date}">`)).join(" ")}</td></tr>`).join("");
+    const apptRows = appts.map((a) => {
+      const [hm, ampm] = (friendly(a.date, a.time).split(", ").at(-1) ?? "").split(" ");
+      const buttons = (["attended", "no_show", "cancelled"] as const).filter((s) => s !== a.status)
+        .map((s) => nav.post(`/appointments/${a.id}/status`, actionLabel[s], s === "cancelled" ? "btn sm danger" : "btn sm",
+          `<input type="hidden" name="status" value="${s}"><input type="hidden" name="date" value="${date}">`)).join("");
+      return `<li><div class="time">${esc(hm)}<span>${esc(ampm)}</span></div>
+        <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}</div>
+          <div class="meta"><a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}</div>
+          <div class="actions">${buttons}</div></div></li>`;
+    }).join("");
+    const expected = appts.filter((a) => a.status === "booked" || a.status === "confirmed").length;
+    const confirmed = appts.filter((a) => a.status === "confirmed").length;
 
     const open = openHandovers(ctx.db, clinic.id);
-    const handovers = open.slice(0, 20).map((h) => `<tr>
-      <td><span class="tag ${h.kind === "urgent" ? "urgent" : ""}">${esc(h.kind)}</span></td>
-      <td>${esc(h.reason)}<br><a href="${nav.link(`/chat/${h.wa_id}`)}">Open chat +${esc(h.wa_id)}</a></td></tr>`).join("");
+    const handovers = open.slice(0, 20).map((h) => `<li>
+      <div class="grow"><div>${kindPill(h.kind)}</div><div style="margin-top:4px">${esc(h.reason)}</div>
+        <div class="meta">+${esc(h.wa_id)} · ${esc(fmtTime(clinic, h.created_at))}</div></div>
+      <a class="btn sm primary" href="${nav.link(`/chat/${h.wa_id}`)}">Open chat</a></li>`).join("");
 
-    const chats = recentChats(ctx.db, clinic.id, 25).map((c) => `<tr>
-      <td><a href="${nav.link(`/chat/${c.wa_id}`)}">${esc(c.name || "+" + c.wa_id)}</a>${c.paused_until > t ? ' <span class="tag">Staff</span>' : ""}</td>
-      <td class="muted">${esc(c.last_body.slice(0, 80))}</td></tr>`).join("");
+    const chats = recentChats(ctx.db, clinic.id, 25).map((c) => `<li>
+      <span class="avatar">${esc(initials(c.name || c.wa_id.slice(-2)))}</span>
+      <div class="grow"><div class="name"><a href="${nav.link(`/chat/${c.wa_id}`)}" style="color:inherit;text-decoration:none">${esc(c.name || "+" + c.wa_id)}</a>
+        ${c.paused_until > t ? ' <span class="pill k-patient_request">Staff</span>' : ""}</div>
+        <div class="meta">${esc(c.last_body.slice(0, 90))}</div></div>
+      <span class="muted small" style="white-space:nowrap">${esc(fmtTime(clinic, c.last_at).split(", ").at(-1))}</span></li>`).join("");
 
-    res.send(page(`${clinic.name} dashboard`, `${header(res, clinic.name)}<main>
-      <section><h2>Appointments: ${esc(friendly(date, "00:00").split(",")[0])} ${date === today ? "(today)" : ""}</h2>
-        <p><a class="btn" href="${nav.link(`?date=${addDays(date, -1)}`)}">◀ Prev</a>
-        <a class="btn" href="${nav.link(`?date=${today}`)}">Today</a>
-        <a class="btn" href="${nav.link(`?date=${addDays(date, 1)}`)}">Next ▶</a></p>
-        ${apptRows ? `<table>${apptRows}</table>` : '<p class="muted">No appointments.</p>'}</section>
-      <section><h2>Needs attention (${open.length})</h2>
-        ${handovers ? `<table>${handovers}</table>` : '<p class="muted">Nothing pending. 🎉</p>'}</section>
-      <section><h2>Recent chats</h2>${chats ? `<table>${chats}</table>` : '<p class="muted">No chats yet.</p>'}</section>
-    </main>`));
+    res.send(page(`${clinic.name} dashboard`, shell(res, "Dashboard", `
+      <section class="card">
+        <div class="daynav">
+          <a class="btn sm" href="${nav.link(`?date=${addDays(date, -1)}`)}" aria-label="Previous day">‹</a>
+          <div class="day">${esc(dayLabel(date))}<small>${date === today ? "Today" : `<a href="${nav.link(`?date=${today}`)}">Back to today</a>`}</small></div>
+          <a class="btn sm" href="${nav.link(`?date=${addDays(date, 1)}`)}" aria-label="Next day">›</a>
+        </div>
+        <div class="stats">
+          <div class="stat"><b>${expected}</b><span>Expected</span></div>
+          <div class="stat"><b>${confirmed}</b><span>Confirmed</span></div>
+          <div class="stat"><b>${open.length}</b><span>Need attention</span></div>
+        </div>
+      </section>
+      <section class="card"><div class="card-head"><h2>Appointments<span class="count">${appts.length}</span></h2></div>
+        ${apptRows ? `<ul class="list">${apptRows}</ul>` : '<p class="empty">No appointments on this day.</p>'}</section>
+      <section class="card"><div class="card-head"><h2>Needs attention<span class="count">${open.length}</span></h2></div>
+        ${handovers ? `<ul class="list">${handovers}</ul>` : '<p class="empty">Nothing pending. 🎉</p>'}</section>
+      <section class="card"><div class="card-head"><h2>Recent chats</h2></div>
+        ${chats ? `<ul class="list">${chats}</ul>` : '<p class="empty">No chats yet.</p>'}</section>`)));
   });
 
   r.post("/:clinicId/appointments/:id/status", (req, res) => {
@@ -292,22 +294,26 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const nav = navFor(clinic, authOf(res));
     const waId = String(req.params.waId);
     const patient = getPatient(ctx.db, clinic.id, waId);
-    if (!patient) return void res.status(404).send(page("Not found", "<main><section>No such chat.</section></main>"));
+    if (!patient) return void res.status(404).send(page("Not found", shell(res, "Chat", '<section class="card"><p class="empty">No such chat.</p></section>', { href: nav.link(), label: "Dashboard" })));
     const t = now();
     const paused = patient.paused_until > t;
     const windowOpen = t - patient.last_inbound_at < 24 * HOUR;
+    const who = { patient: patient.name || "Patient", bot: "Bot", staff: "Clinic staff", system: "" } as const;
     const msgs = recentMessages(ctx.db, clinic.id, waId, 100).map((m) =>
-      `<div class="msg ${m.sender}"><span class="muted">${m.sender === "bot" ? "Bot" : m.sender === "staff" ? "Staff" : m.sender === "patient" ? "Patient" : ""} · ${esc(new Date(m.created_at).toLocaleString("en-IN", { timeZone: clinic.timezone, hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }))}</span><br>${esc(m.body)}</div>`).join("");
-    res.send(page(`Chat with ${patient.name ?? waId}`, `${header(res, `${patient.name || "Patient"} · +${waId}`, nav.link())}<main>
-      <section>${paused ? "🧑‍⚕️ Staff are handling this chat. The bot is quiet." : "🤖 The bot is answering this chat."}
-        <p>${paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn main") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn main")}
-        ${nav.post(`/chat/${waId}/resolve`, "Mark issues done")}</p></section>
-      <section>${msgs || '<p class="muted">No messages.</p>'}</section>
-      <section><h2>Reply as clinic</h2>
+      `<div class="msg ${m.sender}"><span class="who">${esc(who[m.sender])}${who[m.sender] ? " · " : ""}${esc(fmtTime(clinic, m.created_at))}</span>${esc(m.body)}</div>`).join("");
+    res.send(page(`Chat with ${patient.name ?? waId}`, shell(res, `${patient.name || "Patient"} · +${waId}`, `
+      <div class="banner ${paused ? "staff" : "bot"}">
+        <span>${paused ? "Staff are handling this chat. The bot is quiet." : "The bot is answering this chat."}</span>
+        <span class="actions" style="margin:0">${paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn sm") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn sm primary")}
+        ${nav.post(`/chat/${waId}/resolve`, "Mark issues done", "btn sm")}</span>
+      </div>
+      <section class="card"><div class="chat">${msgs || '<p class="empty">No messages.</p>'}</div></section>
+      <section class="card"><div class="card-head"><h2>Reply as the clinic</h2></div>
         ${windowOpen ? `<form method="post" action="${nav.base}/chat/${waId}/reply">${nav.hidden()}
-          <textarea name="text" rows="3" required maxlength="2000"></textarea><p><button class="btn main">Send on WhatsApp</button></p></form>`
-          : '<p class="muted">The patient last wrote more than 24 hours ago, so WhatsApp only allows approved templates. Please call them instead.</p>'}
-      </section></main>`));
+          <textarea name="text" rows="3" required maxlength="2000" placeholder="Type a WhatsApp reply…" aria-label="Reply"></textarea>
+          <p style="margin:10px 0 0"><button class="btn primary">Send on WhatsApp</button></p></form>`
+          : '<p class="muted" style="margin:0">The patient last wrote more than 24 hours ago, so WhatsApp only allows approved templates. Please call them instead.</p>'}
+      </section>`, { href: nav.link(), label: "Dashboard" })));
   });
 
   const back = (res: Response, waId: string) => res.redirect(303, navFor(clinicOf(res), authOf(res)).link(`/chat/${waId}`));
@@ -360,7 +366,9 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
 
   r.use("/:clinicId/staff", (_req, res, next) => {
     if (authOf(res).user?.role === "owner") return next();
-    res.status(403).send(page("Owners only", `${header(res, clinicOf(res).name)}<main><section>Only the clinic owner can manage sign-ins.</section></main>`));
+    const nav = navFor(clinicOf(res), authOf(res));
+    res.status(403).send(page("Owners only", shell(res, "Staff", `<section class="card"><h2>Owners only</h2>
+      <p class="muted" style="margin-bottom:0">Only the clinic owner can manage sign-ins.</p></section>`, { href: nav.link(), label: "Dashboard" })));
   });
 
   const linkPage = (res: Response, user: StaffUser, token: string, fresh: boolean) => {
@@ -368,39 +376,45 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const nav = navFor(clinic, authOf(res));
     const link = `${config.publicBaseUrl}/dashboard/${clinic.id}/setup/${token}`;
     const text = `Namaste ${user.name}, this is your sign-in for the ${clinic.name} dashboard. Open it to choose your password (it works once, within 3 days): ${link}`;
-    return page("Sign-in link", `${header(res, clinic.name, nav.link("/staff"))}<main><section>
-      <h2>${fresh ? `${esc(user.name)} is added` : `New sign-in link for ${esc(user.name)}`}</h2>
-      <p>Send this link to ${esc(user.name)} (+${esc(user.phone)}). It works once, within 3 days.${fresh ? "" : " Their old password and sign-ins have stopped working."}</p>
-      <p class="copy">${esc(link)}</p>
-      <p><a class="btn main" href="https://wa.me/${esc(user.phone)}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on WhatsApp</a></p>
-      <p class="muted">Anyone with this link can set the password, so send it only to ${esc(user.name)}.</p>
-    </section></main>`);
+    return page("Sign-in link", shell(res, "Staff", `<section class="card">
+      <div class="success">${CHECK}</div>
+      <h1>${fresh ? `${esc(user.name)} is added` : `New sign-in link for ${esc(user.name)}`}</h1>
+      <p class="muted">Send this link to ${esc(user.name)} on +${esc(user.phone)}. It works once, within 3 days.${fresh ? "" : " Their old password and sign-ins have stopped working."}</p>
+      <p style="margin:16px 0 0"><a class="btn wa block" href="https://wa.me/${esc(user.phone)}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Send on WhatsApp</a></p>
+      <div class="linkbox"><code>${esc(link)}</code><button type="button" class="btn" data-copy="${esc(link)}">Copy</button></div>
+      <p class="alert note" style="margin:0">Anyone with this link can set the password, so send it only to ${esc(user.name)}.</p>
+    </section>`, { href: nav.link("/staff"), label: "Staff" }), COPY_SCRIPT);
   };
 
   const staffPage = (res: Response, error?: string) => {
     const clinic = clinicOf(res);
     const auth = authOf(res);
     const nav = navFor(clinic, auth);
-    const rows = listStaff(ctx.db, clinic.id).map((u) => `<tr>
-      <td><b>${esc(u.name)}</b>${u.id === auth.user?.id ? " (you)" : ""}<br><span class="muted">+${esc(u.phone)}</span></td>
-      <td><span class="tag">${u.role === "owner" ? "Owner" : "Staff"}</span><br><span class="muted">${u.password_hash ? "Signed up" : "Link not used yet"}</span></td>
-      <td>${nav.post(`/staff/${u.id}/link`, "New sign-in link")}
-        ${u.id === auth.user?.id ? "" : nav.post(`/staff/${u.id}/remove`, "Remove")}</td></tr>`).join("");
-    const activity = recentActivity(ctx.db, clinic.id, 50).map((a) => `<tr>
-      <td class="muted">${esc(new Date(a.created_at).toLocaleString("en-IN", { timeZone: clinic.timezone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</td>
-      <td><b>${esc(a.user_name ?? "Shared link")}</b>: ${esc(a.action)}${a.detail ? ` <span class="muted">${esc(a.detail)}</span>` : ""}</td></tr>`).join("");
-    res.send(page(`Staff · ${clinic.name}`, `${header(res, clinic.name, nav.link())}<main>
-      ${error ? `<p class="error">${esc(error)}</p>` : ""}
-      <section><h2>Sign-ins</h2><table>${rows}</table></section>
-      <section><h2>Add a person</h2>
+    const rows = listStaff(ctx.db, clinic.id).map((u) => `<li>
+      <span class="avatar">${esc(initials(u.name))}</span>
+      <div class="grow"><div class="name">${esc(u.name)}${u.id === auth.user?.id ? ' <span class="muted">(you)</span>' : ""}</div>
+        <div class="meta">+${esc(u.phone)}</div>
+        <div class="meta"><span class="pill">${u.role === "owner" ? "Owner" : "Staff"}</span>
+          &nbsp;${u.password_hash ? '<span class="dot"></span>Active' : '<span class="dot wait"></span>Link not used yet'}</div>
+        <div class="actions">${nav.post(`/staff/${u.id}/link`, "New sign-in link", "btn sm")}
+          ${u.id === auth.user?.id ? "" : nav.post(`/staff/${u.id}/remove`, "Remove", "btn sm danger")}</div></div></li>`).join("");
+    const activity = recentActivity(ctx.db, clinic.id, 50).map((a) => `<li>
+      <b>${esc(a.user_name ?? "Shared link")}</b> · ${esc(a.action)}${a.detail ? ` <span class="muted">${esc(a.detail)}</span>` : ""}
+      <span class="when">${esc(fmtTime(clinic, a.created_at))}</span></li>`).join("");
+    res.send(page(`Staff · ${clinic.name}`, shell(res, "Staff and sign-ins", `
+      ${error ? `<p class="alert error" role="alert" style="margin-top:12px">${esc(error)}</p>` : ""}
+      <section class="card"><div class="card-head"><h2>People who can sign in<span class="count">${listStaff(ctx.db, clinic.id).length}</span></h2></div>
+        <ul class="list">${rows}</ul></section>
+      <section class="card"><div class="card-head"><h2>Add a person</h2></div>
         <form method="post" action="${nav.base}/staff">${nav.hidden()}
-          <label for="name">Name</label><input type="text" id="name" name="name" required maxlength="60">
-          <label for="phone">Mobile number</label><input type="tel" id="phone" name="phone" required placeholder="98000 11111">
+          <label for="name">Name</label><input type="text" id="name" name="name" required maxlength="60" placeholder="e.g. Asha">
+          <label for="phone">Mobile number</label><input type="tel" id="phone" name="phone" inputmode="tel" required placeholder="98000 11111">
           <label for="role">Role</label><select id="role" name="role"><option value="staff">Staff: dashboard and chats</option><option value="owner">Owner: also manages sign-ins</option></select>
-          <p><button class="btn main">Add and get sign-in link</button></p>
+          <p style="margin:16px 0 0"><button class="btn primary">Add and get sign-in link</button></p>
         </form></section>
-      <section><h2>Recent activity</h2>${activity ? `<table>${activity}</table>` : '<p class="muted">Nothing yet.</p>'}</section>
-    </main>`));
+      <section class="card"><div class="card-head"><h2>Recent activity</h2></div>
+        ${activity ? `<ul class="timeline">${activity}</ul>` : '<p class="empty">Nothing yet.</p>'}</section>`,
+      { href: nav.link(), label: "Dashboard" })));
   };
 
   r.get("/:clinicId/staff", (_req, res) => staffPage(res));

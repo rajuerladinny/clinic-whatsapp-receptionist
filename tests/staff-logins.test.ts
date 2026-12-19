@@ -254,8 +254,8 @@ describe("staff management and activity", () => {
     await b.post(`/dashboard/${s.clinic.id}/appointments/${appt.id}/status`, { status: "no_show", date: "2026-12-16" });
     await b.post(`/dashboard/${s.clinic.id}/chat/919811111111/reply`, { text: "Doctor will call you" });
     const staff = await b.get(`/dashboard/${s.clinic.id}/staff`);
-    expect(staff.html).toContain("Dr Priya</b>: Marked No-show");
-    expect(staff.html).toContain("Dr Priya</b>: Replied");
+    expect(staff.html).toContain("Dr Priya</b> · Marked No-show");
+    expect(staff.html).toContain("Dr Priya</b> · Replied");
     expect(s.sender.items.map((i) => i.text)).toContain("Doctor will call you");
   });
 

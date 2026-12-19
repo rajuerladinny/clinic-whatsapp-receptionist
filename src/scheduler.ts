@@ -4,7 +4,7 @@ import {
   getPatient, markReminderSent,
 } from "./db.js";
 import { type AppCtx, dashboardLink } from "./handler.js";
-import { addDays, friendly, localParts, localToUtc } from "./time.js";
+import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
 
 const HOUR = 60 * 60 * 1000;
 // WhatsApp lets businesses send free-form messages for 24 hours after the patient's last message.
@@ -73,7 +73,7 @@ export async function sendDailySummary(ctx: AppCtx, clinic: ClinicProfile, date:
   const s = dayStats(ctx.db, clinic.id, date, start, end);
   const tomorrow = appointmentsOn(ctx.db, clinic.id, addDays(date, 1)).length;
   const params = [
-    friendly(date, "00:00").split(",")[0],
+    dayLabel(date),
     String(s.enquiries),
     String(s.bookingsMade),
     String(s.appointmentsToday),

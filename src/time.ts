@@ -57,6 +57,13 @@ export function fromMinutes(mins: number): string {
   return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
 }
 
+/** "Mon 15 Dec" style label for a date. */
+export function dayLabel(date: string): string {
+  return new Date(`${date}T12:00:00Z`)
+    .toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+    .replace(",", "");
+}
+
 /** "Mon 15 Dec, 10:30 AM" style label for patients. */
 export function friendly(date: string, time: string): string {
   const d = new Date(`${date}T12:00:00Z`);

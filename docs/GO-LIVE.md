@@ -57,8 +57,11 @@ npm run add-staff -- <clinic-id> <doctor's mobile> "Dr Name" --owner
 `add-staff` prints a one-time link (valid 3 days). The doctor opens it on their phone and
 chooses a password. From then on the shared dashboard link stops working, and the doctor adds
 the receptionist and other staff from the dashboard's **Staff** page (a **Send on WhatsApp**
-button sends each person their link). If someone forgets their password or loses their phone,
-the owner taps **New sign-in link** for them: the old password and sign-ins stop at once.
+button sends each person their link). If someone forgets their password, they tap
+**Forgot password?** on the sign-in page and get a 6-digit code on their own WhatsApp (this
+needs the `staff_login_code` template, see docs/whatsapp-templates.md); choosing a new password
+signs them out of every other phone. If someone loses their phone, or the code template is not
+approved yet, the owner taps **New sign-in link** for them: the old password and sign-ins stop at once.
 
 ## 4. Run the checks
 

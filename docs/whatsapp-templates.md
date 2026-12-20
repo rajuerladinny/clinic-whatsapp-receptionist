@@ -4,7 +4,7 @@ WhatsApp only allows free-form messages within 24 hours of the patient's last me
 Reminders, staff alerts and the nightly summary can go outside that window, so they use
 approved templates. Create the first three in WhatsApp Manager > Message templates, category
 **Utility**, language **English** (add a Hindi version later with the same name and
-language `hi`, then set `templates.language` in the clinic file). The fourth is only for clinics that use Google review requests, and the fifth for follow-up reminders.
+language `hi`, then set `templates.language` in the clinic file). The fourth is only for clinics that use Google review requests, and the fifth for follow-up reminders. The sixth, an **Authentication** template, lets staff reset a forgotten password themselves.
 
 Names must match the clinic file's `templates` section (defaults shown).
 
@@ -69,5 +69,24 @@ Namaste {{1}}, your {{2}} at {{3}} is due. Would you like to book a time?
 Buttons: two **Quick reply** buttons, in this order: `Book a time`, `Not now`.
 
 Sample values: `Amit`, `6-month check-up`, `Smile Dental Clinic`
+
+## 6. `staff_login_code` (password-reset code for staff, recommended)
+
+Sent to a staff member's own WhatsApp when they tap **Forgot password?** on the dashboard
+sign-in page. Without it, the owner has to send a new sign-in link instead.
+
+Create it as category **Authentication** (not Utility), language **English**. Meta writes the
+words itself; choose:
+
+- Code delivery: **Copy code** (button text `Copy code`)
+- Add security recommendation: on ("For your security, do not share this code.")
+- Add expiry time: on, **10 minutes** (the app's codes stop working after 10 minutes)
+
+Meta's body then reads like `*{{1}}* is your verification code. For your security, do not share this code.`
+The app fills `{{1}}` and the Copy code button with the same 6-digit code. If Meta asks for a
+sample, use any 6 digits, e.g. `482913`.
+
+Authentication messages are charged at Meta's authentication rate for India, which is lower
+than Utility; a clinic sends only a handful a month.
 
 After approval, `npm run preflight -- <clinic-id>` confirms each template is approved and has the number of values and buttons the app sends (it needs `businessAccountId` in the clinic file).

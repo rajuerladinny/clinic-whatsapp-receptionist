@@ -2,7 +2,7 @@ import express, { type Request, type Response, type NextFunction } from "express
 import {
   LoginLimiter, type Role, SESSION_MS, type StaffUser, addStaff, checkLogin, clinicUsesLogins, endSession, getStaff,
   issueSetupLink, listStaff, logActivity, normalizePhone, passwordProblem, recentActivity, removeStaff, safeEqual,
-  sessionUser, setPassword, staffBySetupToken, startSession,
+  sessionUser, setPassword, staffByPhone, staffBySetupToken, startSession, createResetCode, useResetCode,
 } from "./auth.js";
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
@@ -55,12 +55,19 @@ function safeNext(clinic: ClinicProfile, next: unknown): string {
   return n === base || n.startsWith(`${base}/`) || n.startsWith(`${base}?`) ? n : base;
 }
 
+/** 919800022222 -> "+91 98000 22222"; other numbers just get a +. */
+function showPhone(p: string): string {
+  return /^91\d{10}$/.test(p) ? `+91 ${p.slice(2, 7)} ${p.slice(7)}` : `+${p}`;
+}
+
 const actionLabel: Record<string, string> = { attended: "Came", no_show: "No-show", cancelled: "Cancel" };
 
 export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } = {}): express.Router {
   const r = express.Router({ mergeParams: true });
   const secure = opts.secureCookies ?? config.publicBaseUrl.startsWith("https://");
   const limiter = new LoginLimiter();
+  // Reset codes: 3 a number and 10 an address per hour, so nobody can flood a staff phone.
+  const codeLimiter = new LoginLimiter(3, 10, HOUR);
   const now = () => ctx.now?.() ?? Date.now();
   r.use(express.urlencoded({ extended: false, limit: "20kb" }));
 
@@ -81,7 +88,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const clinic = clinicById(ctx.db, String(req.params.clinicId));
     if (!clinic) return void res.status(404).send(page("Not found", `<main><section class="card"><p class="empty">Unknown clinic.</p></section></main>`));
     res.locals.clinic = clinic;
-    if (req.path === "/login" || req.path.startsWith("/setup/")) return next();
+    if (req.path === "/login" || req.path.startsWith("/setup/") || req.path === "/forgot" || req.path === "/forgot/code") return next();
 
     const session = sessionUser(ctx.db, clinic.id, readCookie(req, COOKIE), now());
     if (session) {
@@ -120,7 +127,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
         <input type="password" id="password" name="password" autocomplete="current-password" required>
         <p style="margin:18px 0 6px"><button class="btn primary block">Sign in</button></p>
       </form>
-      <p class="muted small" style="margin:12px 0 0">Forgot your password? Ask the clinic owner for a new sign-in link.</p>`);
+      <p style="margin:14px 0 0;text-align:center"><a href="/dashboard/${clinic.id}/forgot">Forgot password?</a></p>`);
 
   r.get("/:clinicId/login", (req, res) => {
     const clinic = clinicOf(res);
@@ -140,7 +147,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const next = safeNext(clinic, req.body.next);
     const ip = req.ip ?? "unknown";
     if (limiter.blocked(clinic.id, phone, ip, now())) {
-      return void res.status(429).send(loginPage(clinic, { next, phone: String(req.body.phone ?? ""), error: "Too many wrong tries. Wait 15 minutes, or ask the owner for a new sign-in link." }));
+      return void res.status(429).send(loginPage(clinic, { next, phone: String(req.body.phone ?? ""), error: "Too many wrong tries. Wait 15 minutes, or tap Forgot password below." }));
     }
     const user = checkLogin(ctx.db, clinic.id, phone, String(req.body.password ?? ""));
     if (!user) {
@@ -155,13 +162,97 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
 
   const expiredLink = (clinic: ClinicProfile) => authPage("Link expired", clinic.name, `
     <h1>This link has expired</h1>
-    <p class="muted">Sign-in links work once, within 3 days. Ask the clinic owner to send you a new one.</p>
-    <p style="margin-top:16px"><a class="btn block" href="/dashboard/${clinic.id}/login">Go to sign-in</a></p>`);
+    <p class="muted">Sign-in links work once, for a limited time. Tap Forgot password to get a code on WhatsApp, or ask the clinic owner for a new link.</p>
+    <p style="margin-top:16px"><a class="btn primary block" href="/dashboard/${clinic.id}/forgot">Forgot password</a></p>
+    <p style="margin-top:10px"><a class="btn block" href="/dashboard/${clinic.id}/login">Go to sign-in</a></p>`);
+
+  const forgotPage = (clinic: ClinicProfile, o: { phone?: string; error?: string; note?: string } = {}) =>
+    authPage(`Forgot password · ${clinic.name}`, clinic.name, `
+      <h1>Forgot your password?</h1>
+      <p class="muted">Type your mobile number. If it is a staff number for ${esc(clinic.name)}, we send a 6-digit code to it on WhatsApp.</p>
+      ${o.note ? `<p class="alert note">${esc(o.note)}</p>` : ""}${o.error ? `<p class="alert error" role="alert">${esc(o.error)}</p>` : ""}
+      <form method="post" action="/dashboard/${clinic.id}/forgot">
+        <label for="phone">Mobile number</label>
+        <input type="tel" id="phone" name="phone" autocomplete="username" inputmode="tel" required value="${esc(o.phone ?? "")}" placeholder="98000 11111">
+        <p style="margin:18px 0 6px"><button class="btn primary block">Send code on WhatsApp</button></p>
+      </form>
+      <p class="muted small" style="margin:12px 0 0">No WhatsApp on this number? Ask the clinic owner for a new sign-in link.</p>
+      <p style="margin:10px 0 0;text-align:center"><a href="/dashboard/${clinic.id}/login">Back to sign-in</a></p>`);
+
+  const codePage = (clinic: ClinicProfile, phone: string, error?: string) =>
+    authPage(`Enter code · ${clinic.name}`, clinic.name, `
+      <h1>Enter the code</h1>
+      <p class="muted">If ${esc(showPhone(phone))} is a staff number here, a 6-digit code is on its way on WhatsApp from ${esc(clinic.name)}. It works for 10 minutes.</p>
+      ${error ? `<p class="alert error" role="alert">${esc(error)}</p>` : ""}
+      <form method="post" action="/dashboard/${clinic.id}/forgot/code">
+        <input type="hidden" name="phone" value="${esc(phone)}">
+        <label for="code">6-digit code</label>
+        <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
+        <p style="margin:18px 0 6px"><button class="btn primary block">Continue</button></p>
+      </form>
+      <p class="muted small" style="margin:12px 0 0">No code after a minute? <a href="/dashboard/${clinic.id}/forgot">Send a new one</a>, or ask the clinic owner for a new sign-in link.</p>`);
+
+  r.get("/:clinicId/forgot", (_req, res) => {
+    const clinic = clinicOf(res);
+    const note = clinicUsesLogins(ctx.db, clinic.id) ? undefined
+      : "This clinic has no sign-ins yet. Use the dashboard link you were given.";
+    res.send(forgotPage(clinic, { note }));
+  });
+
+  r.post("/:clinicId/forgot", (req, res) => {
+    const clinic = clinicOf(res);
+    const typed = String(req.body.phone ?? "");
+    const phone = normalizePhone(typed);
+    if (phone.length < 10 || phone.length > 15) return void res.status(400).send(forgotPage(clinic, { phone: typed, error: "Type a mobile number, like 98000 11111." }));
+    const ip = req.ip ?? "unknown";
+    if (codeLimiter.blocked(clinic.id, phone, ip, now())) {
+      return void res.status(429).send(forgotPage(clinic, { phone: typed, error: "Too many codes asked for. Wait an hour, or ask the clinic owner for a new sign-in link." }));
+    }
+    codeLimiter.fail(clinic.id, phone, ip, now());
+    const user = staffByPhone(ctx.db, clinic.id, phone);
+    if (user?.active) {
+      const code = createResetCode(ctx.db, user, now());
+      logActivity(ctx.db, clinic.id, user.id, "Asked for a password reset code", "", now());
+      // Not awaited, so the answer takes the same time whether or not the number is staff.
+      ctx.sender.sendAuthCode(clinic, user.phone, clinic.templates.loginCode, code).catch((err) => {
+        console.error(`Password reset code for ${clinic.id} not sent: ${(err as Error).message}`);
+        logActivity(ctx.db, clinic.id, user.id, "Password reset code could not be sent", `WhatsApp template ${clinic.templates.loginCode}`, now());
+      });
+    }
+    // The same answer for every number, so this page can't be used to find out who works here.
+    res.redirect(303, `/dashboard/${clinic.id}/forgot/code?phone=${phone}`);
+  });
+
+  r.get("/:clinicId/forgot/code", (req, res) => {
+    const clinic = clinicOf(res);
+    const phone = normalizePhone(String(req.query.phone ?? ""));
+    if (!phone) return void res.redirect(303, `/dashboard/${clinic.id}/forgot`);
+    res.send(codePage(clinic, phone));
+  });
+
+  r.post("/:clinicId/forgot/code", (req, res) => {
+    const clinic = clinicOf(res);
+    const phone = normalizePhone(String(req.body.phone ?? ""));
+    const ip = req.ip ?? "unknown";
+    if (limiter.blocked(clinic.id, phone, ip, now())) {
+      return void res.status(429).send(codePage(clinic, phone, "Too many wrong tries. Wait 15 minutes, then ask for a new code."));
+    }
+    const result = useResetCode(ctx.db, clinic.id, phone, String(req.body.code ?? ""), now());
+    if (!result.ok) {
+      limiter.fail(clinic.id, phone, ip, now());
+      return void res.status(400).send(codePage(clinic, phone, result.reason === "wrong"
+        ? "That code is not right. Check the latest WhatsApp message and try again."
+        : "This code has expired or was used up. Ask for a new one."));
+    }
+    limiter.succeed(clinic.id, phone);
+    logActivity(ctx.db, clinic.id, result.user.id, "Confirmed a password reset code", "", now());
+    res.redirect(303, `/dashboard/${clinic.id}/setup/${result.token}`);
+  });
 
   const setupPage = (clinic: ClinicProfile, user: StaffUser, token: string, error?: string) =>
     authPage(`Set your password · ${clinic.name}`, clinic.name, `
       <h1>Namaste ${esc(user.name)}</h1>
-      <p class="muted">Choose a password for the ${esc(clinic.name)} dashboard. You will sign in with your mobile number, +${esc(user.phone)}.</p>
+      <p class="muted">Choose a password for the ${esc(clinic.name)} dashboard. You will sign in with your mobile number, ${esc(showPhone(user.phone))}.</p>
       ${error ? `<p class="alert error" role="alert">${esc(error)}</p>` : ""}
       <form method="post" action="/dashboard/${clinic.id}/setup/${esc(token)}">
         <input type="text" name="username" value="${esc(user.phone)}" autocomplete="username" hidden>
@@ -188,9 +279,10 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const password = String(req.body.password ?? "");
     const problem = password !== String(req.body.confirm ?? "") ? "The two passwords are different." : passwordProblem(password);
     if (problem) return void res.status(400).send(setupPage(clinic, user, token, problem));
+    const reset = Boolean(user.password_hash);
     setPassword(ctx.db, user, password);
     signIn(res, clinic, user);
-    logActivity(ctx.db, clinic.id, user.id, "Set password", "", now());
+    logActivity(ctx.db, clinic.id, user.id, reset ? "Reset password" : "Set password", reset ? "other phones signed out" : "", now());
     res.redirect(303, `/dashboard/${clinic.id}`);
   });
 

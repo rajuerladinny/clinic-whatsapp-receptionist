@@ -33,13 +33,15 @@ export interface PreflightDeps {
 }
 
 /** Template name -> the number of {{n}} values and quick-reply buttons the app sends. */
-export function expectedTemplates(clinic: ClinicProfile): { name: string; params: number; quickReplies: number }[] {
+export function expectedTemplates(clinic: ClinicProfile): { name: string; params: number; quickReplies: number; otp?: boolean }[] {
   return [
     { name: clinic.templates.reminder, params: 3, quickReplies: 2 },
     { name: clinic.templates.staffAlert, params: 3, quickReplies: 0 },
     { name: clinic.templates.dailySummary, params: 8, quickReplies: 0 },
     ...(clinic.reviews.link ? [{ name: clinic.templates.reviewRequest, params: 3, quickReplies: 0 }] : []),
     ...(clinic.followUps.rules.length ? [{ name: clinic.templates.followUp, params: 3, quickReplies: 2 }] : []),
+    // Optional: without it staff can't reset a forgotten password themselves (the owner still can).
+    { name: clinic.templates.loginCode, params: 1, quickReplies: 0, otp: true },
   ];
 }
 
@@ -140,7 +142,7 @@ export async function checkWhatsApp(deps: PreflightDeps, env: PreflightEnv, clin
 
   let templates: any[] = [];
   try {
-    templates = (await graph(deps, env, token, `${clinic.businessAccountId}/message_templates?fields=name,status,language,components&limit=250`)).data ?? [];
+    templates = (await graph(deps, env, token, `${clinic.businessAccountId}/message_templates?fields=name,status,language,category,components&limit=250`)).data ?? [];
   } catch (err) {
     out.push({ level: "fail", name: "Templates", detail: `could not list templates: ${(err as Error).message}` });
     return out;
@@ -148,13 +150,19 @@ export async function checkWhatsApp(deps: PreflightDeps, env: PreflightEnv, clin
   for (const want of expectedTemplates(clinic)) {
     const name = `Template ${want.name} (${clinic.templates.language})`;
     const t = templates.find((x) => x.name === want.name && x.language === clinic.templates.language);
-    if (!t) { out.push({ level: "fail", name, detail: "not found. Submit it as in docs/whatsapp-templates.md." }); continue; }
-    if (t.status !== "APPROVED") { out.push({ level: "fail", name, detail: `status ${t.status}; it must be APPROVED before going live.` }); continue; }
+    const missing = want.otp ? "warn" : "fail";
+    const why = want.otp ? " Until then staff who forget their password need the owner to send a new sign-in link." : "";
+    if (!t) { out.push({ level: missing, name, detail: `not found. Submit it as in docs/whatsapp-templates.md.${why}` }); continue; }
+    if (t.status !== "APPROVED") { out.push({ level: missing, name, detail: `status ${t.status}; it must be APPROVED.${why}` }); continue; }
     const body = (t.components ?? []).find((c: any) => c.type === "BODY")?.text ?? "";
     const params = new Set(String(body).match(/\{\{\d+\}\}/g) ?? []).size;
     const quickReplies = ((t.components ?? []).find((c: any) => c.type === "BUTTONS")?.buttons ?? [])
       .filter((b: any) => b.type === "QUICK_REPLY").length;
-    if (params !== want.params || quickReplies !== want.quickReplies) {
+    const otpButtons = ((t.components ?? []).find((c: any) => c.type === "BUTTONS")?.buttons ?? [])
+      .filter((b: any) => b.type === "OTP").length;
+    if (want.otp && (t.category !== "AUTHENTICATION" || otpButtons !== 1)) {
+      out.push({ level: "fail", name, detail: "must be an Authentication template with a Copy code button. Every reset code would fail to send." });
+    } else if (params !== want.params || quickReplies !== want.quickReplies) {
       out.push({ level: "fail", name, detail: `has ${params} values and ${quickReplies} quick-reply buttons; the app sends ${want.params} and ${want.quickReplies}. Every send would fail.` });
     } else out.push({ level: "ok", name, detail: "approved, values and buttons match" });
   }

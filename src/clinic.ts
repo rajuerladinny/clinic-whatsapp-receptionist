@@ -96,9 +96,12 @@ export const ClinicProfile = z.object({
     dailySummary: z.string().default("daily_summary"),
     reviewRequest: z.string().default("review_request"),
     followUp: z.string().default("follow_up_reminder"),
+    // Meta "Authentication" template with a copy-code button; sends staff their password-reset code.
+    loginCode: z.string().default("staff_login_code"),
   }).default({
     language: "en", reminder: "appointment_reminder", staffAlert: "staff_alert",
     dailySummary: "daily_summary", reviewRequest: "review_request", followUp: "follow_up_reminder",
+    loginCode: "staff_login_code",
   }),
 });
 

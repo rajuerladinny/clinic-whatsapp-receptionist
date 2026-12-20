@@ -7,12 +7,13 @@ import {
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
-  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses, followUpsFor, cancelFollowUp,
+  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses, followUpsFor, cancelFollowUp, paymentsForAppointments,
   recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPausedUntil,
 } from "./db.js";
 import type { AppCtx } from "./handler.js";
 import { REVIEW_MAX_AGE_MS } from "./scheduler.js";
 import { followUpNote, planFollowUp } from "./followups.js";
+import { afterCancel, rupees, waiveDeposit } from "./deposits.js";
 import { addDays, dayLabel, friendly, localParts } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
@@ -231,6 +232,24 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const appts = appointmentsOn(ctx.db, clinic.id, date);
     const reviews = reviewStatuses(ctx.db, appts.map((a) => a.id));
     const followUps = followUpsFor(ctx.db, appts.map((a) => a.id));
+    const deposits = paymentsForAppointments(ctx.db, appts.map((a) => a.id));
+    const depositPill = (a: (typeof appts)[number]) => {
+      const p = deposits.get(a.id);
+      if (!p) return "";
+      const amount = rupees(p.amount_paise);
+      const label: Partial<Record<typeof p.status, [string, string]>> = {
+        new: [`Awaiting ${amount}`, "pay-wait"], awaiting: [`Awaiting ${amount}`, "pay-wait"], paid: [`${amount} paid`, "pay-ok"],
+        refund_due: [`${amount} paid · refund?`, "pay-wait"], waived: ["Deposit skipped", "pay-off"],
+      };
+      const l = label[p.status];
+      return l ? ` <span class="pill ${l[1]}">${esc(l[0])}</span>` : "";
+    };
+    const waiveButton = (a: (typeof appts)[number]) => {
+      const p = deposits.get(a.id);
+      return p && (p.status === "new" || p.status === "awaiting")
+        ? nav.post(`/appointments/${a.id}/waive-deposit`, "Skip deposit", "btn sm", `<input type="hidden" name="date" value="${date}">`)
+        : "";
+    };
     const followUpBlock = (a: (typeof appts)[number]) => {
       if (a.status !== "attended" || clinic.followUps.rules.length === 0) return "";
       const fu = followUps.get(a.id);
@@ -258,10 +277,10 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
         .map((s) => nav.post(`/appointments/${a.id}/status`, actionLabel[s], s === "cancelled" ? "btn sm danger" : "btn sm",
           `<input type="hidden" name="status" value="${s}"><input type="hidden" name="date" value="${date}">`)).join("");
       return `<li><div class="time">${esc(hm)}<span>${esc(ampm)}</span></div>
-        <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}</div>
+        <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}${depositPill(a)}</div>
           <div class="meta"><a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}${reviewNote(a)}</div>
           ${followUpBlock(a)}
-          <div class="actions">${buttons}</div></div></li>`;
+          <div class="actions">${buttons}${waiveButton(a)}</div></div></li>`;
     }).join("");
     const expected = appts.filter((a) => a.status === "booked" || a.status === "confirmed").length;
     const confirmed = appts.filter((a) => a.status === "confirmed").length;
@@ -300,7 +319,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
         ${chats ? `<ul class="list">${chats}</ul>` : '<p class="empty">No chats yet.</p>'}</section>`)));
   });
 
-  r.post("/:clinicId/appointments/:id/status", (req, res) => {
+  r.post("/:clinicId/appointments/:id/status", async (req, res) => {
     const clinic = clinicOf(res);
     const nav = navFor(clinic, authOf(res));
     const appt = getAppointment(ctx.db, Number(req.params.id));
@@ -310,6 +329,18 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       log(res, `Marked ${actionLabel[status] ?? status}`, `#${appt.id} ${appt.patient_name}, ${friendly(appt.date, appt.time)}`);
       if (status === "attended") planFollowUp(ctx, clinic, appt, now());
       else cancelFollowUp(ctx.db, appt.id, now());
+      if (status === "cancelled") await afterCancel(ctx, clinic, appt.id, now());
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
+    res.redirect(303, nav.link(date));
+  });
+
+  r.post("/:clinicId/appointments/:id/waive-deposit", async (req, res) => {
+    const clinic = clinicOf(res);
+    const nav = navFor(clinic, authOf(res));
+    const appt = getAppointment(ctx.db, Number(req.params.id));
+    if (appt && appt.clinic_id === clinic.id && await waiveDeposit(ctx, clinic, appt.id, now())) {
+      log(res, "Skipped deposit", `#${appt.id} ${appt.patient_name}, ${friendly(appt.date, appt.time)}`);
     }
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
     res.redirect(303, nav.link(date));

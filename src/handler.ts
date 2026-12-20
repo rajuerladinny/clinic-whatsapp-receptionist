@@ -8,6 +8,8 @@ import {
   setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
+import { afterCancel, sendDepositLinks } from "./deposits.js";
+import type { PaymentGateway } from "./razorpay.js";
 import { type Transcriber, VOICE_PREFIX } from "./voice.js";
 import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
 
@@ -17,6 +19,8 @@ export interface AppCtx {
   ai: MessagesClient;
   /** Speech-to-text for voice notes; absent means voice notes are not understood. */
   transcriber?: Transcriber;
+  /** Makes payment links for advance deposits; absent means no deposits. */
+  payments?: PaymentGateway;
   now?: () => number;
   log?: (msg: string, err?: unknown) => void;
 }
@@ -161,6 +165,10 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   }
 
   if (result.reply) await reply(ctx, clinic, waId, result.reply);
+  // Cancellations first: when rescheduling, a deposit paid for the old time moves to the new one,
+  // and then no new payment link is needed.
+  for (const id of result.cancelled) await afterCancel(ctx, clinic, id, now);
+  await sendDepositLinks(ctx, clinic, result.booked, now);
   for (const h of result.handovers) {
     await raiseHandover(ctx, clinic, waId, patient.name, h.kind, h.reason);
     if (PAUSE_KINDS.has(h.kind)) setPausedUntil(db, clinic.id, waId, now + clinic.botPauseHours * HOUR);

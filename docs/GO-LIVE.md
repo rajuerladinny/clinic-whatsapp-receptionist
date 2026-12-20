@@ -129,8 +129,27 @@ approved in the clinic's language, or a staff phone that is not a test recipient
    is shown to the patient ("your root canal review is due"), so write it in plain words.
    Submit the `follow_up_reminder` template and run `add-clinic` again. Staff can change or
    remove any follow-up on the day view after marking a visit **Came**.
-4. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
-5. For the first week, read every chat on the dashboard each evening. Note wrong or weak
+4. Optional: advance deposits. Agree the amount and refund rule with the doctor (for example
+   ₹100, adjusted in the fee, refunded if cancelled a day before). The clinic needs its own
+   Razorpay account (KYC done). In the Razorpay Dashboard:
+   - **Account & Settings > API keys**: generate a key. Use **Test mode** keys first.
+   - **Account & Settings > Webhooks**: add `https://<your-app>.onrender.com/payments/razorpay/<clinic-id>`,
+     choose a secret, and tick the event **payment_link.paid**.
+
+   Put them in the clinic file (never in chat or the repository):
+   ```json
+   "payments": {
+     "depositRupees": 100,
+     "holdMinutes": 30,
+     "note": "It is adjusted in your fee. Cancel a day before for a refund.",
+     "razorpayKeyId": "rzp_test_...", "razorpayKeySecret": "...", "razorpayWebhookSecret": "..."
+   }
+   ```
+   Run `add-clinic` and `preflight` (it checks the keys with Razorpay and prints the webhook
+   URL). Book from your phone, pay with Razorpay's test UPI or card, and check the appointment
+   shows "₹100 paid" and you get the receipt message. Then switch to Live mode keys.
+5. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
+6. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 
 **To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo

@@ -2,6 +2,8 @@
 // patients? Run with `npm run preflight -- <clinic-id>` (see docs/GO-LIVE.md).
 // Every check only reads, except the optional test alert, which sends one template.
 import type { ClinicProfile } from "./clinic.js";
+import { depositsOn } from "./deposits.js";
+import { RazorpayGateway } from "./razorpay.js";
 
 export type Level = "ok" | "warn" | "fail";
 export interface CheckResult { level: Level; name: string; detail: string }
@@ -73,6 +75,15 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   } else {
     add("ok", "Follow-up reminders", rules.map((r) => `${r.name} after ${r.afterDays} days`).join("; ") +
       (clinic.followUps.defaultRule ? `; otherwise ${clinic.followUps.defaultRule}` : "; no follow-up when no rule matches"));
+  }
+  const pay = clinic.payments;
+  const payKeys = [pay.razorpayKeyId, pay.razorpayKeySecret, pay.razorpayWebhookSecret].filter(Boolean).length;
+  if (!pay.depositRupees) {
+    add("ok", "Advance deposits", payKeys ? "off: Razorpay keys are set but depositRupees is not." : "off (no depositRupees).");
+  } else if (payKeys < 3) {
+    add("fail", "Advance deposits", "depositRupees is set but razorpayKeyId, razorpayKeySecret and razorpayWebhookSecret are not all set, so deposits stay off.");
+  } else {
+    add("ok", "Advance deposits", `Rs ${pay.depositRupees}, slot held ${pay.holdMinutes} min. Razorpay webhook URL: ${env.publicBaseUrl}/payments/razorpay/${clinic.id} (event payment_link.paid).`);
   }
   if (/smile dental|example/i.test(clinic.name) || clinic.phoneNumberId === "000000000000000") {
     add("warn", "Clinic details", `"${clinic.name}" looks like the demo clinic. Replace it with the real clinic's details.`);
@@ -171,11 +182,23 @@ export async function checkClaude(deps: PreflightDeps, env: PreflightEnv): Promi
   }
 }
 
+/** Read-only check that the clinic's Razorpay keys work (lists one payment link). */
+export async function checkPayments(deps: PreflightDeps, clinic: ClinicProfile): Promise<CheckResult[]> {
+  if (!depositsOn(clinic)) return [];
+  try {
+    await new RazorpayGateway({ fetch: deps.fetch }).checkKeys(clinic);
+    return [{ level: "ok", name: "Razorpay keys", detail: "accepted by Razorpay" }];
+  } catch (err) {
+    return [{ level: "fail", name: "Razorpay keys", detail: (err as Error).message }];
+  }
+}
+
 export async function runPreflight(deps: PreflightDeps, env: PreflightEnv, clinic: ClinicProfile): Promise<CheckResult[]> {
   return [
     ...checkSettings(env, clinic),
     ...(await checkWhatsApp(deps, env, clinic)),
     ...(await checkServer(deps, env)),
     ...(await checkClaude(deps, env)),
+    ...(await checkPayments(deps, clinic)),
   ];
 }

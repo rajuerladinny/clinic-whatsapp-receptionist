@@ -3,6 +3,7 @@ import type { ClinicProfile } from "./clinic.js";
 import { availableSlots, bookAppointment, cancelForPatient } from "./booking.js";
 import { config } from "./config.js";
 import { type Appointment, type Db, type MessageRow, upcomingForPatient } from "./db.js";
+import { depositNoteForCancel, depositsOn, planDeposit } from "./deposits.js";
 import { addDays, friendly, localParts } from "./time.js";
 
 /** The part of the Anthropic client we use, so tests can pass a fake. */
@@ -104,6 +105,10 @@ export function buildSystemPrompt(clinic: ClinicProfile): string {
     appointment_length_minutes: clinic.slotMinutes,
     faq: clinic.faq,
     notes: clinic.extraNotes,
+    ...(depositsOn(clinic) ? {
+      advance_payment: `Rs ${clinic.payments.depositRupees} advance by UPI or card, through a payment link sent on WhatsApp after booking. ` +
+        `The slot is held for up to ${clinic.payments.holdMinutes} minutes until it is paid. ${clinic.payments.note}`,
+    } : {}),
   };
   return `You are the WhatsApp receptionist for ${clinic.name}. You reply to patients on behalf of the clinic.
 
@@ -111,6 +116,7 @@ How to write:
 - Reply in the same language and script the patient uses: Hindi (Devanagari), Hinglish (Hindi in English letters) or English. If unsure, use simple Hinglish.
 - Be warm, polite and brief, like a good front-desk receptionist. 1 to 4 short lines. WhatsApp formatting only (*bold* is fine), no markdown headings or tables.
 - Use "aap", never "tum".
+- If a booking result has a "deposit", follow its note exactly. Never promise a refund; refunds are decided by the clinic team.
 - Messages starting "[Voice note]" are automatic transcripts of the patient's voice note and can contain mistakes. Reply in the language spoken; for Hindi use Hinglish (English letters) unless the patient writes in Devanagari. Before booking, repeat the name, day and time back. If the transcript makes no sense, politely ask the patient to type it.
 
 What you do:
@@ -228,7 +234,14 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
       if (!r.ok) return { booked: false, error: r.error };
       result.booked.push(r.appointment);
       const a = r.appointment;
-      return { booked: true, appointment_id: a.id, patient_name: a.patient_name, when: friendly(a.date, a.time), date: a.date, time: a.time };
+      const plan = planDeposit(db, clinic, a, now);
+      const deposit = plan.kind === "needed"
+        ? { required: true, amount: plan.amount, hold_minutes: plan.holdMinutes,
+            note: "A payment link is sent automatically right after your reply. Tell the patient the slot is held for this many minutes until they pay the advance at that link; do not say the booking is final and do not write a link yourself." }
+        : plan.kind === "already_paid"
+          ? { required: false, already_paid: plan.amount, note: "The advance the patient paid earlier covers this booking. Tell them it is confirmed with no new payment." }
+          : undefined;
+      return { booked: true, appointment_id: a.id, patient_name: a.patient_name, when: friendly(a.date, a.time), date: a.date, time: a.time, ...(deposit ? { deposit } : {}) };
     }
     case "list_my_appointments":
       return upcomingForPatient(db, clinic.id, waId, now).map((a) => ({
@@ -236,9 +249,10 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
       }));
     case "cancel_appointment": {
       const id = Number(input.appointment_id);
+      const note = depositNoteForCancel(db, clinic, id, now);
       const r = cancelForPatient(db, clinic.id, waId, id);
       if (r.ok) result.cancelled.push(id);
-      return r;
+      return r.ok && note ? { ...r, deposit: note } : r;
     }
     case "handover_to_staff":
       result.handovers.push({ kind: String(input.kind ?? "other"), reason: String(input.reason ?? "").slice(0, 300) });

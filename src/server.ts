@@ -3,7 +3,9 @@ import express from "express";
 import { config, isWhatsAppLive } from "./config.js";
 import { dashboardRouter, esc } from "./dashboard.js";
 import { clinicById } from "./db.js";
+import { depositsOn, handlePaid } from "./deposits.js";
 import { type AppCtx, handleEvent } from "./handler.js";
+import { verifyRazorpaySignature } from "./razorpay.js";
 import { OutboxSender, parseWebhook, verifySignature } from "./whatsapp.js";
 
 export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: string } = {}): express.Express {
@@ -52,6 +54,29 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
     for (const ev of parseWebhook(body)) {
       handleEvent(ctx, ev).catch((err) => ctx.log?.("Webhook handling failed", err));
     }
+  });
+
+  // Razorpay calls this when a payment link is paid. Each clinic has its own Razorpay account and
+  // webhook secret, so each has its own URL: /payments/razorpay/<clinic-id>.
+  app.post("/payments/razorpay/:clinicId", express.raw({ type: "*/*", limit: "1mb" }), (req, res) => {
+    const clinic = clinicById(ctx.db, String(req.params.clinicId));
+    if (!clinic || !depositsOn(clinic)) return void res.sendStatus(404);
+    const raw = req.body as Buffer;
+    if (!verifyRazorpaySignature(raw, req.get("x-razorpay-signature"), clinic.payments.razorpayWebhookSecret!)) {
+      return void res.sendStatus(401);
+    }
+    let body: any;
+    try {
+      body = JSON.parse(raw.toString("utf8"));
+    } catch {
+      return void res.sendStatus(400);
+    }
+    res.sendStatus(200);
+    if (body?.event !== "payment_link.paid") return; // other events are not needed
+    const linkId = String(body?.payload?.payment_link?.entity?.id ?? "");
+    const paymentId = String(body?.payload?.payment?.entity?.id ?? "");
+    if (!linkId) return;
+    handlePaid(ctx, clinic, linkId, paymentId, ctx.now?.() ?? Date.now()).catch((err) => ctx.log?.("Razorpay webhook failed", err));
   });
 
   app.use("/dashboard", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, dashboardRouter(ctx));

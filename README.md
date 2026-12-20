@@ -130,6 +130,10 @@ When staff mark a visit **Came**, the patient gets one short message about 2 hou
 
 When staff mark a visit **Came**, the app plans a follow-up from the clinic's rules: the first rule whose words appear in the booking reason (for example "root canal" gives a root canal review after 7 days), or the clinic's default (for example a 6-month check-up). The day view shows it under the visit, and staff can change or remove it there. On the due day (from 11 AM, configurable) the patient gets one message: "Your 6-month check-up at Smile Dental Clinic is due. Would you like to book a time?" with **Book a time** and **Not now** buttons. **Book a time** hands the chat to the receptionist to offer free slots. It is not sent if the patient has already booked again, waits while staff are handling the chat, and is dropped if it could not go out within 14 days. A later visit replaces the older follow-up, so a patient never gets two.
 
+### Flow 7: Advance deposit (optional)
+
+A clinic can ask for an advance to cut no-shows, paid into its **own Razorpay account**. When the receptionist books a slot, it tells the patient the slot is held (30 minutes by default), and a Razorpay payment link for the advance (for example ₹100, by UPI or card) follows on WhatsApp. When Razorpay reports the payment, the appointment is marked confirmed and the patient gets a receipt message. If it is not paid in time, the slot is released and the patient is told; no reminder goes out for a slot that is only held. A patient who reschedules keeps their advance, and one who cancels after paying raises a staff alert so the clinic decides on a refund in Razorpay (the app never refunds by itself). Staff see "Awaiting ₹100" or "₹100 paid" on the day view and can tap **Skip deposit** for a patient. Bookings too close to their time to hold get no deposit, and if Razorpay cannot make a link the booking is kept without one.
+
 ### Key safeguards
 
 - **No medical advice.** The receptionist never diagnoses, names medicines or reads reports. It offers an appointment instead.
@@ -141,6 +145,7 @@ When staff mark a visit **Came**, the app plans a follow-up from the clinic's ru
 - **Personal sign-ins.** Each owner and staff member has their own sign-in (scrypt-hashed password, 30-day session cookie that scripts can't read, CSRF checks on every form, 5 wrong tries lock the number for 15 minutes). The activity log shows who marked a visit, cancelled, replied or took over a chat. Removing a person or sending them a new sign-in link signs them out everywhere.
 - **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
 - **Voice notes are checked, not trusted.** The receptionist knows a voice-note transcript can be wrong, repeats the name, day and time back before booking, and asks the patient to type when it makes no sense.
+- **Payments are verified.** A payment counts only when Razorpay's signed notice arrives (checked with the clinic's webhook secret); a link expires when the hold ends, so a released slot cannot be paid for by accident. Refunds are always the clinic's decision.
 - **Cost guard.** At most 30 AI replies and 10 voice notes per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
 - **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
 
@@ -158,9 +163,9 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Personal staff sign-ins with an activity log, instead of a shared dashboard link
 - [x] Google review request after a visit
 - [x] Follow-up reminders ("your 6-month check-up is due")
+- [x] Advance deposit through the clinic's own Razorpay account, with slots held until paid
 - [x] Voice notes understood in Hindi, Hinglish, English and 20 other Indian languages (Sarvam AI)
 - [ ] First run against the live Claude API and a Meta test number
-- [ ] Payment link for advance booking
 - [ ] Regional languages beyond Hindi
 - [ ] Separate calendars per doctor (Multi-doctor plan)
 
@@ -171,6 +176,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - One booking per patient name per day; reschedule = book new, cancel old
 - Reminders with buttons; templates used only when WhatsApp requires them
 - Google review request after a visit marked Came, at most once every 6 months per patient
+- Optional advance deposit by Razorpay payment link: slot held until paid, released if not, deposit kept on reschedule, Skip deposit on the dashboard
 - Follow-up reminders from per-clinic rules, with Book a time / Not now buttons; staff can change or remove each one
 - Hand-over kinds: unanswered, patient request, urgent, complaint
 - Voice notes turned into text with Sarvam AI and answered like typed messages; staff see them as `[Voice note] ...` in the chat
@@ -227,7 +233,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 89 tests: booking, conversation flow, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
+npm test            # 104 tests: booking, conversation flow, deposits, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
 npm run typecheck
 ```
 
@@ -251,7 +257,7 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `SARVAM_STT_MODE` | `codemix` | Sarvam output style: `codemix` (English words in English), `transcribe`, `translit` (all in English letters) |
 | `VOICE_MAX_PER_PATIENT_PER_HOUR` | `10` | Cost guard for voice notes |
 
-Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, Google review link and timing, follow-up rules, template names) live in the clinic file.
+Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, Google review link and timing, follow-up rules, deposit amount and Razorpay keys, template names) live in the clinic file.
 
 ## Running costs
 
@@ -260,6 +266,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 | Claude Haiku 5.5 | about ₹0.03 to ₹0.05 per reply |
 | WhatsApp replies to patients (service) | first 1,000 a month per number free in India |
 | WhatsApp reminders (utility templates) | about ₹0.12 to ₹0.15 each, free when sent as buttons inside the 24-hour window |
+| Razorpay (advance deposits) | Razorpay's fee on each payment, paid by the clinic from its own account; see Razorpay's pricing |
 | Sarvam AI speech-to-text | billed by Sarvam for the audio sent; check sarvam.ai pricing before quoting clinics |
 | WhatsApp follow-up reminders | free inside the 24-hour window; otherwise one template message (Meta may price it as Marketing) |
 | WhatsApp review requests | free inside the 24-hour window; otherwise one template message (Meta may price it as Marketing) |
@@ -267,7 +274,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Deposit refunds are done by the clinic in Razorpay, not by the app. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

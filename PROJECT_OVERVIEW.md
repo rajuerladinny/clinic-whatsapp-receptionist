@@ -52,7 +52,7 @@ clinic-whatsapp-receptionist/
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
 | `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
 | `src/booking.ts` | Free slots, booking in a transaction, cancelling |
-| `src/scheduler.ts` | Reminders and nightly summary |
+| `src/scheduler.ts` | Reminders, Google review requests and nightly summary |
 | `src/dashboard.ts` | Staff web pages |
 | `src/db.ts` | SQLite schema and queries |
 | `src/clinic.ts` | Clinic file format |
@@ -69,3 +69,4 @@ clinic-whatsapp-receptionist/
 | `handovers` | Chats that need staff, open or resolved |
 | `seen_messages` | WhatsApp message ids already handled |
 | `summaries_sent` | Which nightly summaries went out |
+| `review_requests` | One row per attended appointment: review request sent, skipped (asked recently) or failed |

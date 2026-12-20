@@ -49,6 +49,7 @@ form.inline{display:inline}
 .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;background:#eef1f0;color:#4a5550;vertical-align:1px}
 .s-booked{background:#eef2ff;color:#3442a3}.s-confirmed{background:#e6f4ea;color:#1e7b3c}.s-attended{background:#e0f2f1;color:#00695c}
 .s-no_show{background:#fff4e5;color:#9a5600}.s-cancelled{background:#f1f1f1;color:#6b6b6b;text-decoration:line-through}
+.review{color:#00695c}.r-pending{color:#6b6b6b}.r-failed{color:#b42318}
 .k-urgent{background:#fde8e8;color:#b42318}.k-complaint,.k-patient_request{background:#fff4e5;color:#9a5600}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;background:#1e9e5a;vertical-align:1px}.dot.wait{background:#e5a50a}
 .daynav{display:flex;align-items:center;gap:8px}

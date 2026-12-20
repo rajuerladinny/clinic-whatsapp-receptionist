@@ -7,10 +7,11 @@ import {
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
-  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers,
+  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses,
   recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPausedUntil,
 } from "./db.js";
 import type { AppCtx } from "./handler.js";
+import { REVIEW_MAX_AGE_MS } from "./scheduler.js";
 import { addDays, dayLabel, friendly, localParts } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
@@ -227,6 +228,15 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : today;
 
     const appts = appointmentsOn(ctx.db, clinic.id, date);
+    const reviews = reviewStatuses(ctx.db, appts.map((a) => a.id));
+    const reviewNote = (a: (typeof appts)[number]) => {
+      if (a.status !== "attended" || !clinic.reviews.link) return "";
+      const st = reviews.get(a.id);
+      const text = st === "sent" ? "Google review asked" : st === "skipped_recent" ? "Review asked on an earlier visit"
+        : st === "failed" ? "Review request could not be sent"
+        : t - a.start_at > REVIEW_MAX_AGE_MS ? "Marked too late for a review request" : "Review request goes out later";
+      return ` · <span class="review r-${st ?? "pending"}">${text}</span>`;
+    };
     const apptRows = appts.map((a) => {
       const [hm, ampm] = (friendly(a.date, a.time).split(", ").at(-1) ?? "").split(" ");
       const buttons = (["attended", "no_show", "cancelled"] as const).filter((s) => s !== a.status)
@@ -234,7 +244,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
           `<input type="hidden" name="status" value="${s}"><input type="hidden" name="date" value="${date}">`)).join("");
       return `<li><div class="time">${esc(hm)}<span>${esc(ampm)}</span></div>
         <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}</div>
-          <div class="meta"><a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}</div>
+          <div class="meta"><a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}${reviewNote(a)}</div>
           <div class="actions">${buttons}</div></div></li>`;
     }).join("");
     const expected = appts.filter((a) => a.status === "booked" || a.status === "confirmed").length;

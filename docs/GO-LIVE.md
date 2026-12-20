@@ -69,7 +69,7 @@ npm run preflight -- <clinic-id>
 
 It checks the settings, that Meta accepts the token and phone number ID, that your app is
 subscribed to the WhatsApp account (without that, no message ever reaches the server), that
-all three templates are approved and match what the app sends, that the server is live with
+all the templates are approved and match what the app sends, that the server is live with
 the same verify token, and that the Claude key works for the configured model. It spends no
 Claude tokens and sends nothing.
 
@@ -104,8 +104,14 @@ approved in the clinic's language, or a staff phone that is not a test recipient
 1. Add the clinic's real number to the same WhatsApp account (or move it there with
    coexistence, so staff keep using the Business app), update `phoneNumberId`, run
    `add-clinic` and `preflight` again.
-2. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
-3. For the first week, read every chat on the dashboard each evening. Note wrong or weak
+2. Optional but worth it: turn on Google review requests. In the clinic's Google Business
+   Profile, choose **Ask for reviews** (or **Get more reviews**) and copy the link. Put it in
+   the clinic file as `"reviews": { "link": "https://g.page/r/.../review" }`, submit the
+   `review_request` template, and run `add-clinic` again. From then on, every patient
+   marked **Came** on the dashboard gets one message about 2 hours later (9 AM to 8 PM only),
+   at most once every 6 months. Staff must mark visits for this to work.
+3. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
+4. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 
 **To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo

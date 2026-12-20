@@ -42,13 +42,30 @@ export const ClinicProfile = z.object({
   botPauseHours: z.number().min(1).max(72).default(12),
   // Secret key for the clinic dashboard link. Long and random.
   dashboardKey: z.string().min(16),
+  // Google review request, sent after staff mark a visit "Came". Off until `link` is set.
+  // Every patient who came is asked (never only the happy ones: Google forbids that).
+  reviews: z.object({
+    // The clinic's "ask for reviews" link from Google Business Profile, e.g. https://g.page/r/XXXX/review
+    link: z.string().regex(/^https:\/\/\S+$/, "use the full https:// link").optional(),
+    // Hours after the appointment time before asking.
+    delayHours: z.number().min(0.5).max(48).default(2),
+    // Only send between these clinic local hours (not late at night).
+    sendFromHour: z.number().int().min(0).max(23).default(9),
+    sendUntilHour: z.number().int().min(1).max(24).default(20),
+    // Ask the same patient again only after this many days.
+    repeatAfterDays: z.number().int().min(30).max(730).default(180),
+  }).default({ delayHours: 2, sendFromHour: 9, sendUntilHour: 20, repeatAfterDays: 180 }),
   // Names of the approved WhatsApp message templates (see docs/whatsapp-templates.md).
   templates: z.object({
     language: z.string().default("en"),
     reminder: z.string().default("appointment_reminder"),
     staffAlert: z.string().default("staff_alert"),
     dailySummary: z.string().default("daily_summary"),
-  }).default({ language: "en", reminder: "appointment_reminder", staffAlert: "staff_alert", dailySummary: "daily_summary" }),
+    reviewRequest: z.string().default("review_request"),
+  }).default({
+    language: "en", reminder: "appointment_reminder", staffAlert: "staff_alert",
+    dailySummary: "daily_summary", reviewRequest: "review_request",
+  }),
 });
 
 export type ClinicProfile = z.infer<typeof ClinicProfile>;

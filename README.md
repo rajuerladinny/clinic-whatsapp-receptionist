@@ -122,6 +122,10 @@ flowchart TB
 
 At 9 PM clinic time (configurable), each staff phone gets one `daily_summary` message: patients who messaged, new bookings, today's appointments, no-shows, chats that needed the team, tomorrow's count, and the dashboard link.
 
+### Flow 5: Google review request
+
+When staff mark a visit **Came**, the patient gets one short message about 2 hours later asking them to share their experience on Google, with the clinic's review link. It is sent only between 9 AM and 8 PM clinic time, waits while staff are handling the chat, and goes to the same patient at most once every 6 months. Every patient who came is asked, not only happy ones: Google's rules forbid picking who is asked by how they feel. It is off until the clinic file has `reviews.link`.
+
 ### Key safeguards
 
 - **No medical advice.** The receptionist never diagnoses, names medicines or reads reports. It offers an appointment instead.
@@ -147,9 +151,9 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Mobile staff dashboard and WhatsApp-style demo page
 - [x] Render blueprint and CI tests
 - [x] Personal staff sign-ins with an activity log, instead of a shared dashboard link
+- [x] Google review request after a visit
 - [ ] First run against the live Claude API and a Meta test number
 - [ ] Voice-note understanding (Hindi and regional languages)
-- [ ] Google review request after a visit
 - [ ] Follow-up reminders ("your 6-month check-up is due")
 - [ ] Payment link for advance booking
 - [ ] Regional languages beyond Hindi
@@ -161,6 +165,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Real-slot booking: clinic hours per weekday, holidays, slot length, patients per slot, booking window, 30-minute minimum notice
 - One booking per patient name per day; reschedule = book new, cancel old
 - Reminders with buttons; templates used only when WhatsApp requires them
+- Google review request after a visit marked Came, at most once every 6 months per patient
 - Hand-over kinds: unanswered, patient request, urgent, complaint
 - Voice notes, photos and documents: polite "please type" reply plus a staff alert
 - Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
@@ -203,9 +208,9 @@ Real clinic files are ignored by git because they hold the dashboard key. The ke
 1. In Meta's developer dashboard, create a Business app with the WhatsApp product. Start with Meta's free test number.
 2. Create a permanent System User token with `whatsapp_business_messaging` and `whatsapp_business_management`, and set `WHATSAPP_TOKEN` and `WHATSAPP_APP_SECRET` on Render.
 3. Webhook URL: `https://<your-app>/webhook`, verify token: the value of `WHATSAPP_VERIFY_TOKEN`. Subscribe to `messages`, and to `smb_message_echoes` for clinics using the WhatsApp Business app (coexistence).
-4. Submit the three Utility templates in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
+4. Submit the three Utility templates (four if the clinic uses Google review requests) in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
 5. Add an Indian payment method in Meta so billing is in rupees (required for India from 1 January 2027).
-6. Run `npm run preflight -- <clinic-id>`. It checks the settings, the token and phone number ID, the webhook subscription, the three templates and the Claude key, without sending anything.
+6. Run `npm run preflight -- <clinic-id>`. It checks the settings, the token and phone number ID, the webhook subscription, the templates and the Claude key, without sending anything.
 7. Test from your own phone before switching a clinic on.
 
 The full checklist, with the test script for your phone and what to measure in a two-week pilot, is in [docs/GO-LIVE.md](docs/GO-LIVE.md).
@@ -215,7 +220,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 54 tests: booking, conversation flow, reminders, summary, webhook, dashboard, staff sign-ins, demo, go-live checks
+npm test            # 65 tests: booking, conversation flow, reminders, summary, review requests, webhook, dashboard, staff sign-ins, demo, go-live checks
 npm run typecheck
 ```
 
@@ -236,7 +241,7 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `DATABASE_PATH` | `./data/receptionist.db` | SQLite file |
 | `DEMO_MODE` | `false` | Turns on `/demo/<clinic-id>` |
 
-Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, template names) live in the clinic file.
+Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, Google review link and timing, template names) live in the clinic file.
 
 ## Running costs
 
@@ -245,6 +250,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, t
 | Claude Haiku 5.5 | about ₹0.03 to ₹0.05 per reply |
 | WhatsApp replies to patients (service) | first 1,000 a month per number free in India |
 | WhatsApp reminders (utility templates) | about ₹0.12 to ₹0.15 each, free when sent as buttons inside the 24-hour window |
+| WhatsApp review requests | free inside the 24-hour window; otherwise one template message (Meta may price it as Marketing) |
 | Render Starter + 1 GB disk | about $7.25 a month, shared by all clinics |
 
 ## Important limitations
@@ -255,5 +261,5 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, t
 
 1. Deploy to Render and run the demo page with a real Claude key.
 2. Connect a Meta test number and chat from your own phone.
-3. Get the three templates approved.
+3. Get the templates approved (three, or four with Google review requests).
 4. Onboard the first clinic and watch the first week of chats closely.

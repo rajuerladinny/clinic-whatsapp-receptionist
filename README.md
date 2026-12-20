@@ -142,7 +142,7 @@ A clinic can ask for an advance to cut no-shows, paid into its **own Razorpay ac
 - **Patients only touch their own bookings.** Cancel, confirm and reschedule check that the appointment belongs to the WhatsApp number asking.
 - **Staff stay in control.** Staff can take over any chat; a reply from the WhatsApp Business app pauses the bot automatically.
 - **Failed deliveries are visible.** When WhatsApp reports that a reminder or reply was not delivered, it is logged and noted in the patient's chat on the dashboard.
-- **Personal sign-ins.** Each owner and staff member has their own sign-in (scrypt-hashed password, 30-day session cookie that scripts can't read, CSRF checks on every form, 5 wrong tries lock the number for 15 minutes). The activity log shows who marked a visit, cancelled, replied or took over a chat. Removing a person or sending them a new sign-in link signs them out everywhere.
+- **Personal sign-ins.** Each owner and staff member has their own sign-in (scrypt-hashed password, 30-day session cookie that scripts can't read, CSRF checks on every form, 5 wrong tries lock the number for 15 minutes). Staff who forget their password get a 6-digit code on their own WhatsApp (10 minutes, 5 tries, 3 codes an hour; the page answers the same for numbers that are not staff, and the old password keeps working until a new one is chosen). The activity log shows who marked a visit, cancelled, replied or took over a chat. Removing a person or sending them a new sign-in link signs them out everywhere.
 - **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
 - **Voice notes are checked, not trusted.** The receptionist knows a voice-note transcript can be wrong, repeats the name, day and time back before booking, and asks the patient to type when it makes no sense.
 - **Payments are verified.** A payment counts only when Razorpay's signed notice arrives (checked with the clinic's webhook secret); a link expires when the hold ends, so a released slot cannot be paid for by accident. Refunds are always the clinic's decision.
@@ -167,6 +167,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Advance deposit through the clinic's own Razorpay account, with slots held until paid
 - [x] Nightly backups: local copies, plus an encrypted off-site copy (Cloudflare R2 or Amazon S3)
 - [x] Voice notes understood in Hindi, Hinglish, English and 20 other Indian languages (Sarvam AI)
+- [x] Staff reset a forgotten password themselves with a code on WhatsApp
 - [ ] First run against the live Claude API and a Meta test number
 - [ ] Regional languages beyond Hindi
 - [ ] Separate calendars per doctor (Multi-doctor plan)
@@ -184,7 +185,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Voice notes turned into text with Sarvam AI and answered like typed messages; staff see them as `[Voice note] ...` in the chat
 - Photos and documents (and voice notes that can't be understood): polite "please type" reply plus a staff alert
 - Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
-- Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; activity log of who did what
+- Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; Forgot password? sends a reset code to the staff member's WhatsApp; activity log of who did what
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
 - Demo page that never sends real messages
 
@@ -223,7 +224,7 @@ Real clinic files are ignored by git because they hold the dashboard key. The ke
 1. In Meta's developer dashboard, create a Business app with the WhatsApp product. Start with Meta's free test number.
 2. Create a permanent System User token with `whatsapp_business_messaging` and `whatsapp_business_management`, and set `WHATSAPP_TOKEN` and `WHATSAPP_APP_SECRET` on Render.
 3. Webhook URL: `https://<your-app>/webhook`, verify token: the value of `WHATSAPP_VERIFY_TOKEN`. Subscribe to `messages`, and to `smb_message_echoes` for clinics using the WhatsApp Business app (coexistence).
-4. Submit the three Utility templates (plus `follow_up_reminder` if the clinic uses follow-ups, and `review_request` for Google review requests) in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
+4. Submit the three Utility templates (plus `follow_up_reminder` if the clinic uses follow-ups, `review_request` for Google review requests, and the `staff_login_code` Authentication template so staff can reset a forgotten password) in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
 5. Add an Indian payment method in Meta so billing is in rupees (required for India from 1 January 2027).
 6. Run `npm run preflight -- <clinic-id>`. It checks the settings, the token and phone number ID, the webhook subscription, the templates and the Claude key, without sending anything.
 7. Test from your own phone before switching a clinic on.
@@ -235,7 +236,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 117 tests: booking, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
+npm test            # 127 tests: booking, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
 npm run typecheck
 ```
 
@@ -280,7 +281,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Self-service password reset needs the `staff_login_code` Authentication template approved by Meta; until then, forgotten passwords go through the clinic owner. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

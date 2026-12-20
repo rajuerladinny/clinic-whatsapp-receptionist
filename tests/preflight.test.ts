@@ -35,12 +35,23 @@ const template = (name: string, body: string, quickReplies = 0, status = "APPROV
   ],
 });
 
+/** Meta's Authentication template: a fixed body and a Copy code button. */
+const codeTemplate = (category = "AUTHENTICATION", button = "OTP") => ({
+  name: "staff_login_code", status: "APPROVED", language: "en", category,
+  components: [
+    { type: "BODY", text: "*{{1}}* is your verification code. For your security, do not share this code." },
+    { type: "FOOTER", text: "This code expires in 10 minutes." },
+    { type: "BUTTONS", buttons: [{ type: button, otp_type: "COPY_CODE", text: "Copy code" }] },
+  ],
+});
+
 const goodTemplates = [
   template("appointment_reminder", "Namaste {{1}}, appointment at {{2}} on {{3}}.", 2),
   template("staff_alert", "Patient {{1}} needs the clinic team: {{2}}. Open the chat: {{3}}"),
   template("daily_summary", "{{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}} {{8}}"),
   template("follow_up_reminder", "Namaste {{1}}, your {{2}} at {{3}} is due. Would you like to book a time?", 2),
   template("review_request", "Namaste {{1}}, thank you for visiting {{2}}. Please share your experience on Google: {{3}}"),
+  codeTemplate(),
 ];
 
 /** A fake Meta Graph API and a fake deployed server. */
@@ -105,6 +116,19 @@ describe("preflight against Meta", () => {
     expect(byName["Template appointment_reminder (en)"].detail).toContain("PENDING");
     expect(byName["Template staff_alert (en)"].detail).toContain("has 2 values");
     expect(byName["Template daily_summary (en)"].detail).toContain("not found");
+  });
+
+  it("only warns when the reset-code template is missing, but fails a wrong kind of template", async () => {
+    const without = goodTemplates.filter((t) => t.name !== "staff_login_code");
+    const r = await checkWhatsApp(deps(fakeFetch({ templates: without })), env, realClinic());
+    const missing = r.find((x) => x.name === "Template staff_login_code (en)");
+    expect(missing).toMatchObject({ level: "warn" });
+    expect(missing?.detail).toContain("owner to send a new sign-in link");
+    expect(r.filter((x) => x.level === "fail")).toEqual([]);
+
+    const utility = [...without, codeTemplate("UTILITY", "QUICK_REPLY")];
+    const bad = await checkWhatsApp(deps(fakeFetch({ templates: utility })), env, realClinic());
+    expect(bad.find((x) => x.name === "Template staff_login_code (en)")).toMatchObject({ level: "fail" });
   });
 
   it("catches an app that is not subscribed and a bad token", async () => {

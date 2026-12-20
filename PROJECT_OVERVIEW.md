@@ -49,7 +49,7 @@ clinic-whatsapp-receptionist/
 | `src/config.ts` | Environment variables |
 | `src/server.ts` | Routes: `/webhook`, `/payments/razorpay/<clinic>`, `/dashboard`, `/demo`, `/health` |
 | `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), media download, signature check, webhook parsing (messages, staff echoes, failed deliveries) |
-| `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, sessions, wrong-password limits, activity log |
+| `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, password-reset codes sent on WhatsApp, sessions, wrong-password limits, activity log |
 | `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
 | `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
@@ -80,3 +80,4 @@ clinic-whatsapp-receptionist/
 | `payments` | Advance deposits: appointment, amount, hold end, Razorpay link, status (new, awaiting, paid, expired, cancelled, waived, failed, refund_due) |
 | `follow_ups` | One planned follow-up per attended visit: rule, due date, status (pending, sent, accepted, declined, skipped, cancelled, failed) |
 | `review_requests` | One row per attended appointment: review request sent, skipped (asked recently) or failed |
+| `password_resets` | At most one live reset code per staff member: code hash, expiry (10 min), wrong tries |

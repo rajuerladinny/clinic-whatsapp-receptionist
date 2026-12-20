@@ -32,6 +32,9 @@ const HOUR = 60 * 60 * 1000;
 export const SESSION_MS = 30 * 24 * HOUR; // staff stay signed in on their phone for 30 days of use
 export const SETUP_LINK_MS = 72 * HOUR;
 export const MIN_PASSWORD = 8;
+export const RESET_CODE_MS = 10 * 60 * 1000; // a reset code works for 10 minutes
+export const RESET_LINK_MS = 15 * 60 * 1000; // then the person has 15 minutes to choose a password
+export const RESET_CODE_TRIES = 5;
 
 // ---------- small helpers ----------
 
@@ -142,9 +145,49 @@ export function staffBySetupToken(db: Db, clinicId: string, token: string, now =
   return u && u.setup_expires_at > now ? u : undefined;
 }
 
+// ---------- forgotten password ----------
+
+/**
+ * New 6-digit code for a staff member who forgot their password. Only the hash is kept,
+ * and asking again replaces the old code. The password still works until a new one is set,
+ * so a stranger typing someone's number can't lock them out.
+ */
+export function createResetCode(db: Db, user: StaffUser, now = Date.now()): string {
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+  db.prepare(
+    `INSERT INTO password_resets (user_id, clinic_id, code_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, 0, ?)
+     ON CONFLICT (user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, created_at = excluded.created_at`,
+  ).run(user.id, user.clinic_id, sha256(`${user.id}:${code}`), now + RESET_CODE_MS, now);
+  return code;
+}
+
+export type ResetCheck = { ok: true; user: StaffUser; token: string } | { ok: false; reason: "wrong" | "expired" };
+
+/**
+ * Checks a reset code. Right: the code is used up and a short-lived link to choose a password
+ * is returned. Wrong: counted; after 5 wrong tries the code stops working.
+ */
+export function useResetCode(db: Db, clinicId: string, phoneInput: string, code: string, now = Date.now()): ResetCheck {
+  const user = staffByPhone(db, clinicId, normalizePhone(phoneInput));
+  const row = user?.active
+    ? db.prepare("SELECT * FROM password_resets WHERE user_id = ?").get(user.id) as { code_hash: string; expires_at: number; attempts: number } | undefined
+    : undefined;
+  if (!user || !row || row.expires_at <= now || row.attempts >= RESET_CODE_TRIES) return { ok: false, reason: "expired" };
+  if (!safeEqual(sha256(`${user.id}:${String(code).replace(/\D/g, "")}`), row.code_hash)) {
+    db.prepare("UPDATE password_resets SET attempts = attempts + 1 WHERE user_id = ?").run(user.id);
+    return { ok: false, reason: row.attempts + 1 >= RESET_CODE_TRIES ? "expired" : "wrong" };
+  }
+  db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(user.id);
+  const token = randomToken();
+  db.prepare("UPDATE staff_users SET setup_token_hash = ?, setup_expires_at = ? WHERE id = ?").run(sha256(token), now + RESET_LINK_MS, user.id);
+  return { ok: true, user, token };
+}
+
 export function setPassword(db: Db, user: StaffUser, password: string): void {
   db.prepare("UPDATE staff_users SET password_hash = ?, setup_token_hash = NULL, setup_expires_at = 0 WHERE id = ?")
     .run(hashPassword(password), user.id);
+  db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(user.id);
+  endSessionsFor(db, user.id); // a new password signs out every other phone
 }
 
 export function removeStaff(db: Db, clinicId: string, id: number): { ok: boolean; error?: string } {

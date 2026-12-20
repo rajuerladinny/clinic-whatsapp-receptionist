@@ -12,6 +12,8 @@ export interface WhatsAppSender {
   sendTemplate(
     clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[],
   ): Promise<void>;
+  /** One-time code through an approved Authentication template (the code also fills its copy-code button). */
+  sendAuthCode(clinic: ClinicProfile, to: string, name: string, code: string): Promise<void>;
   /** Downloads a patient's media (e.g. a voice note) by its WhatsApp media id. */
   downloadMedia?(clinic: ClinicProfile, mediaId: string): Promise<{ data: Buffer; mimeType: string }>;
 }
@@ -56,6 +58,21 @@ export class CloudApiSender implements WhatsAppSender {
       to,
       type: "template",
       template: { name, language: { code: clinic.templates.language }, components },
+    });
+  }
+
+  async sendAuthCode(clinic: ClinicProfile, to: string, name: string, code: string) {
+    await this.post(clinic, {
+      to,
+      type: "template",
+      template: {
+        name,
+        language: { code: clinic.templates.language },
+        components: [
+          { type: "body", parameters: [{ type: "text", text: code }] },
+          { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] },
+        ],
+      },
     });
   }
 
@@ -119,6 +136,12 @@ export class OutboxSender implements WhatsAppSender {
     this.push({
       clinicId: clinic.id, to, kind: "template", text: `[template ${name}] ${params.join(" | ")}`,
       template: { name, params, payloads }, at: Date.now(),
+    });
+  }
+  async sendAuthCode(clinic: ClinicProfile, to: string, name: string, code: string) {
+    this.push({
+      clinicId: clinic.id, to, kind: "template", text: `[template ${name}] ${code}`,
+      template: { name, params: [code], payloads: [] }, at: Date.now(),
     });
   }
   private push(item: OutboxItem) {

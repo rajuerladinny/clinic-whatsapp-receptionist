@@ -2,9 +2,9 @@
 
 WhatsApp only allows free-form messages within 24 hours of the patient's last message.
 Reminders, staff alerts and the nightly summary can go outside that window, so they use
-approved templates. Create these three in WhatsApp Manager > Message templates, category
+approved templates. Create the first three in WhatsApp Manager > Message templates, category
 **Utility**, language **English** (add a Hindi version later with the same name and
-language `hi`, then set `templates.language` in the clinic file).
+language `hi`, then set `templates.language` in the clinic file). The fourth is only for clinics that use Google review requests.
 
 Names must match the clinic file's `templates` section (defaults shown).
 
@@ -39,5 +39,19 @@ Daily summary for {{1}}: {{2}} patients messaged, {{3}} new bookings, {{4}} appo
 ```
 
 Sample values: `Wed 16 Dec`, `14`, `6`, `11`, `1`, `2`, `9`, `https://your-app.onrender.com/dashboard/clinic`
+
+## 4. `review_request` (sent to patients after a visit, optional)
+
+Only needed if the clinic file has `reviews.link`. Submit it as **Utility**; Meta may move it
+to **Marketing**, which costs more per message. It is only used when the patient has not
+written in the last 24 hours; otherwise the app sends the same words as a free message.
+
+Body:
+
+```
+Namaste {{1}}, thank you for visiting {{2}}. Could you share your experience on Google? It takes a minute: {{3}}
+```
+
+No buttons. Sample values: `Amit`, `Smile Dental Clinic`, `https://g.page/r/CaBcDeFgHiJkEBM/review`
 
 After approval, `npm run preflight -- <clinic-id>` confirms each template is approved and has the number of values and buttons the app sends (it needs `businessAccountId` in the clinic file).

@@ -19,6 +19,7 @@ const env: PreflightEnv = {
 const realClinic = () => exampleClinic({
   name: "Gupta Skin Clinic", phoneNumberId: "123456789012345", businessAccountId: "987654321",
   dashboardKey: "f3a9c1d27b6e4a0f8c2d5e7b9a1c3d4e",
+  reviews: { link: "https://g.page/r/CaBcDeFgHiJkEBM/review", delayHours: 2, sendFromHour: 9, sendUntilHour: 20, repeatAfterDays: 180 },
 });
 
 const template = (name: string, body: string, quickReplies = 0, status = "APPROVED") => ({
@@ -33,6 +34,7 @@ const goodTemplates = [
   template("appointment_reminder", "Namaste {{1}}, appointment at {{2}} on {{3}}.", 2),
   template("staff_alert", "Patient {{1}} needs the clinic team: {{2}}. Open the chat: {{3}}"),
   template("daily_summary", "{{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}} {{8}}"),
+  template("review_request", "Namaste {{1}}, thank you for visiting {{2}}. Please share your experience on Google: {{3}}"),
 ];
 
 /** A fake Meta Graph API and a fake deployed server. */
@@ -79,7 +81,7 @@ describe("preflight settings", () => {
 });
 
 describe("preflight against Meta", () => {
-  it("passes when the number, subscription and all three templates are right", async () => {
+  it("passes when the number, subscription and all templates are right", async () => {
     const r = await runPreflight(deps(fakeFetch()), env, realClinic());
     expect(r.filter((x) => x.level !== "ok")).toEqual([]);
     expect(r.map((x) => x.name)).toEqual(expect.arrayContaining([

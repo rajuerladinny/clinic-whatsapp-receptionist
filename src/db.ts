@@ -137,6 +137,14 @@ CREATE TABLE IF NOT EXISTS activity (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_clinic ON activity (clinic_id, id);
+CREATE TABLE IF NOT EXISTS review_requests (
+  appointment_id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS review_requests_patient ON review_requests (clinic_id, wa_id, status, created_at);
 CREATE TABLE IF NOT EXISTS summaries_sent (
   clinic_id TEXT NOT NULL,
   date TEXT NOT NULL,
@@ -326,6 +334,53 @@ export function activeAppointmentsBetween(db: Db, fromMs: number, toMs: number):
       "SELECT * FROM appointments WHERE start_at >= ? AND start_at < ? AND status IN ('booked','confirmed') ORDER BY start_at",
     )
     .all(fromMs, toMs) as Appointment[];
+}
+
+// ---------- review requests ----------
+
+export type ReviewStatus = "sent" | "skipped_recent" | "failed";
+
+/** Attended appointments in the time range that have no review request decision yet. */
+export function attendedWithoutReview(db: Db, fromMs: number, toMs: number): Appointment[] {
+  return db
+    .prepare(
+      `SELECT a.* FROM appointments a LEFT JOIN review_requests r ON r.appointment_id = a.id
+       WHERE a.start_at >= ? AND a.start_at < ? AND a.status = 'attended' AND r.appointment_id IS NULL
+       ORDER BY a.start_at`,
+    )
+    .all(fromMs, toMs) as Appointment[];
+}
+
+/** Records the decision for one appointment. Returns false if one was already recorded. */
+export function recordReview(db: Db, appt: Appointment, status: ReviewStatus, at: number): boolean {
+  const r = db
+    .prepare("INSERT OR IGNORE INTO review_requests (appointment_id, clinic_id, wa_id, status, created_at) VALUES (?, ?, ?, ?, ?)")
+    .run(appt.id, appt.clinic_id, appt.wa_id, status, at);
+  return r.changes === 1;
+}
+
+export function setReviewStatus(db: Db, appointmentId: number, status: ReviewStatus): void {
+  db.prepare("UPDATE review_requests SET status = ? WHERE appointment_id = ?").run(status, appointmentId);
+}
+
+export function lastReviewSentAt(db: Db, clinicId: string, waId: string): number | undefined {
+  const row = db
+    .prepare("SELECT MAX(created_at) AS t FROM review_requests WHERE clinic_id = ? AND wa_id = ? AND status = 'sent'")
+    .get(clinicId, waId) as { t: number | null };
+  return row.t ?? undefined;
+}
+
+/** Appointment id -> review status, for the dashboard. */
+export function reviewStatuses(db: Db, ids: number[]): Map<number, ReviewStatus> {
+  if (ids.length === 0) return new Map();
+  const rows = db
+    .prepare(`SELECT appointment_id, status FROM review_requests WHERE appointment_id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as { appointment_id: number; status: ReviewStatus }[];
+  return new Map(rows.map((r) => [r.appointment_id, r.status]));
+}
+
+export function hasOpenHandover(db: Db, clinicId: string, waId: string): boolean {
+  return !!db.prepare("SELECT 1 FROM handovers WHERE clinic_id = ? AND wa_id = ? AND status = 'open' LIMIT 1").get(clinicId, waId);
 }
 
 // ---------- hand-overs ----------

@@ -29,6 +29,7 @@ export function expectedTemplates(clinic: ClinicProfile): { name: string; params
     { name: clinic.templates.reminder, params: 3, quickReplies: 2 },
     { name: clinic.templates.staffAlert, params: 3, quickReplies: 0 },
     { name: clinic.templates.dailySummary, params: 8, quickReplies: 0 },
+    ...(clinic.reviews.link ? [{ name: clinic.templates.reviewRequest, params: 3, quickReplies: 0 }] : []),
   ];
 }
 
@@ -55,6 +56,11 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   if (/example|change|replace|sample|test|1234/i.test(clinic.dashboardKey) || clinic.dashboardKey.length < 24) {
     add("fail", "Dashboard key", "looks like a sample or is short; use 24+ random characters (e.g. `openssl rand -hex 16`).");
   } else add("ok", "Dashboard key", "long and random-looking");
+  if (!clinic.reviews.link) {
+    add("warn", "Google review link", "not set, so patients are not asked for reviews. Add reviews.link from Google Business Profile (see docs/GO-LIVE.md).");
+  } else if (!/(^|\.)(google\.[a-z.]+|g\.page)$/i.test(new URL(clinic.reviews.link).hostname)) {
+    add("warn", "Google review link", `${clinic.reviews.link} is not a Google address; check it opens the clinic's review box.`);
+  } else add("ok", "Google review link", `${clinic.reviews.link}, sent ${clinic.reviews.delayHours} h after a visit`);
   if (/smile dental|example/i.test(clinic.name) || clinic.phoneNumberId === "000000000000000") {
     add("warn", "Clinic details", `"${clinic.name}" looks like the demo clinic. Replace it with the real clinic's details.`);
   }

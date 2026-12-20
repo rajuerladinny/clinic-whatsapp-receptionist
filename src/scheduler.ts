@@ -3,6 +3,7 @@ import {
   type Appointment, activeAppointmentsBetween, addMessage, allClinics, appointmentsOn, attendedWithoutReview,
   claimSummary, dayStats, getPatient, hasOpenHandover, lastReviewSentAt, markReminderSent, recordReview, setReviewStatus,
 } from "./db.js";
+import { awaitingDeposit, releaseUnpaidHolds } from "./deposits.js";
 import { runFollowUps } from "./followups.js";
 import { type AppCtx, dashboardLink } from "./handler.js";
 import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
@@ -20,10 +21,12 @@ const DAY = 24 * HOUR;
 /** Runs every minute: sends due reminders, review requests, follow-ups and the nightly summary. Safe to run repeatedly. */
 export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now()): Promise<void> {
   const clinics = new Map(allClinics(ctx.db).map((c) => [c.id, c]));
+  await releaseUnpaidHolds(ctx, clinics, now);
 
   for (const appt of activeAppointmentsBetween(ctx.db, now, now + 40 * HOUR)) {
     const clinic = clinics.get(appt.clinic_id);
     if (!clinic) continue;
+    if (awaitingDeposit(ctx.db, appt.id)) continue; // not booked for sure until the advance is paid
     const local = localParts(now, clinic.timezone);
     const bookedLate = appt.created_at > appt.start_at - MIN_LEAD_FOR_REMINDER_MS;
 

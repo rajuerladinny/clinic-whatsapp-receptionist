@@ -4,6 +4,7 @@ import { allClinics, openDb } from "./db.js";
 import type { AppCtx } from "./handler.js";
 import { startScheduler } from "./scheduler.js";
 import { createServer } from "./server.js";
+import { RazorpayGateway } from "./razorpay.js";
 import { SarvamTranscriber } from "./voice.js";
 import { CloudApiSender, OutboxSender } from "./whatsapp.js";
 
@@ -12,6 +13,7 @@ const ctx: AppCtx = {
   db,
   sender: isWhatsAppLive() ? new CloudApiSender() : new OutboxSender(),
   ai: makeAnthropicClient(),
+  payments: new RazorpayGateway(),
   transcriber: config.sarvamApiKey
     ? new SarvamTranscriber({ apiKey: config.sarvamApiKey, baseUrl: config.sarvamApiBase, mode: config.sarvamSttMode })
     : undefined,

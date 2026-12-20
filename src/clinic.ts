@@ -75,6 +75,19 @@ export const ClinicProfile = z.object({
   }).default({ rules: [], sendHour: 11 })
     .refine((f) => !f.defaultRule || f.rules.some((r) => r.name === f.defaultRule), "defaultRule must be the name of one of the rules")
     .refine((f) => new Set(f.rules.map((r) => r.name)).size === f.rules.length, "rule names must be different"),
+  // Advance deposit through the clinic's own Razorpay account. When on, a slot the bot books is
+  // held for `holdMinutes` until the patient pays; unpaid holds are released. Off until
+  // `depositRupees` and all three Razorpay values are set (Razorpay Dashboard > Account &
+  // Settings > API keys, and > Webhooks for the webhook secret).
+  payments: z.object({
+    depositRupees: z.number().int().min(1).max(10000).optional(),
+    holdMinutes: z.number().int().min(20).max(1440).default(30),
+    // Told to the patient with the link and used by the receptionist to answer questions.
+    note: z.string().max(300).default("It is adjusted in your fee at the clinic."),
+    razorpayKeyId: z.string().optional(),
+    razorpayKeySecret: z.string().optional(),
+    razorpayWebhookSecret: z.string().optional(),
+  }).default({ holdMinutes: 30, note: "It is adjusted in your fee at the clinic." }),
   // Names of the approved WhatsApp message templates (see docs/whatsapp-templates.md).
   templates: z.object({
     language: z.string().default("en"),

@@ -158,6 +158,24 @@ CREATE TABLE IF NOT EXISTS follow_ups (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS follow_ups_due ON follow_ups (status, due_date);
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  clinic_id TEXT NOT NULL,
+  appointment_id INTEGER NOT NULL,
+  wa_id TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  hold_until INTEGER NOT NULL,
+  link_id TEXT,
+  short_url TEXT,
+  razorpay_payment_id TEXT,
+  paid_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payments_appointment ON payments (appointment_id);
+CREATE INDEX IF NOT EXISTS payments_status ON payments (status, hold_until);
+CREATE UNIQUE INDEX IF NOT EXISTS payments_link ON payments (link_id);
 CREATE TABLE IF NOT EXISTS summaries_sent (
   clinic_id TEXT NOT NULL,
   date TEXT NOT NULL,
@@ -465,6 +483,95 @@ export function followUpsFor(db: Db, appointmentIds: number[]): Map<number, Foll
     .prepare(`SELECT * FROM follow_ups WHERE appointment_id IN (${appointmentIds.map(() => "?").join(",")})`)
     .all(...appointmentIds) as FollowUp[];
   return new Map(rows.map((f) => [f.appointment_id, f]));
+}
+
+// ---------- advance deposits ----------
+
+/** new: link being created; awaiting: link sent, slot held; paid; expired: not paid in time (slot
+ *  released); cancelled: appointment cancelled before paying; waived: staff skipped it;
+ *  failed: the link could not be created (booking kept without a deposit);
+ *  refund_due: paid, then the patient cancelled (staff decide on the refund). */
+export type PaymentStatus = "new" | "awaiting" | "paid" | "expired" | "cancelled" | "waived" | "failed" | "refund_due";
+
+export interface Payment {
+  id: number;
+  clinic_id: string;
+  appointment_id: number;
+  wa_id: string;
+  amount_paise: number;
+  status: PaymentStatus;
+  hold_until: number;
+  link_id: string | null;
+  short_url: string | null;
+  razorpay_payment_id: string | null;
+  paid_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export function insertPayment(db: Db, appt: Appointment, amountPaise: number, holdUntil: number, now: number): Payment {
+  const r = db
+    .prepare(
+      `INSERT INTO payments (clinic_id, appointment_id, wa_id, amount_paise, status, hold_until, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'new', ?, ?, ?)`,
+    )
+    .run(appt.clinic_id, appt.id, appt.wa_id, amountPaise, holdUntil, now, now);
+  return getPayment(db, Number(r.lastInsertRowid))!;
+}
+
+export function getPayment(db: Db, id: number): Payment | undefined {
+  return db.prepare("SELECT * FROM payments WHERE id = ?").get(id) as Payment | undefined;
+}
+
+export function paymentByLink(db: Db, clinicId: string, linkId: string): Payment | undefined {
+  return db.prepare("SELECT * FROM payments WHERE clinic_id = ? AND link_id = ?").get(clinicId, linkId) as Payment | undefined;
+}
+
+// Which deposit row describes an appointment: a live one (new, awaiting, paid, ...) beats an ended
+// one (cancelled, expired), and a newer row beats an older one.
+const ENDED = "('cancelled','expired')";
+
+/** The current deposit for an appointment. */
+export function paymentForAppointment(db: Db, appointmentId: number): Payment | undefined {
+  return db
+    .prepare(`SELECT * FROM payments WHERE appointment_id = ? ORDER BY (status IN ${ENDED}), id DESC LIMIT 1`)
+    .get(appointmentId) as Payment | undefined;
+}
+
+export function paymentsForAppointments(db: Db, ids: number[]): Map<number, Payment> {
+  const out = new Map<number, Payment>();
+  if (ids.length === 0) return out;
+  const rows = db
+    .prepare(`SELECT * FROM payments WHERE appointment_id IN (${ids.map(() => "?").join(",")}) ORDER BY (status IN ${ENDED}) DESC, id`)
+    .all(...ids) as Payment[];
+  for (const p of rows) out.set(p.appointment_id, p); // the last one set wins: live and newest
+  return out;
+}
+
+export function updatePayment(
+  db: Db, id: number, now: number,
+  fields: Partial<Pick<Payment, "status" | "link_id" | "short_url" | "razorpay_payment_id" | "paid_at" | "appointment_id">>,
+): void {
+  const keys = Object.keys(fields) as (keyof typeof fields)[];
+  if (keys.length === 0) return;
+  db.prepare(`UPDATE payments SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
+    .run(...keys.map((k) => fields[k] ?? null), now, id);
+}
+
+/** Holds whose time is up (link sent or still being created, not paid). */
+export function expiredHolds(db: Db, before: number): Payment[] {
+  return db.prepare("SELECT * FROM payments WHERE status IN ('new','awaiting') AND hold_until < ? ORDER BY id").all(before) as Payment[];
+}
+
+/** A deposit this patient paid for an appointment they later cancelled, not yet refunded or reused. */
+export function reusableDeposit(db: Db, clinicId: string, waId: string, since: number): Payment | undefined {
+  return db
+    .prepare(
+      `SELECT p.* FROM payments p JOIN appointments a ON a.id = p.appointment_id
+       WHERE p.clinic_id = ? AND p.wa_id = ? AND p.status IN ('paid','refund_due') AND a.status = 'cancelled' AND p.paid_at >= ?
+       ORDER BY p.paid_at DESC LIMIT 1`,
+    )
+    .get(clinicId, waId, since) as Payment | undefined;
 }
 
 // ---------- hand-overs ----------

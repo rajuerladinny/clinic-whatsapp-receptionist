@@ -45,7 +45,7 @@ clinic-whatsapp-receptionist/
 |---|---|
 | `src/index.ts` | Starts the server and the scheduler |
 | `src/config.ts` | Environment variables |
-| `src/server.ts` | Routes: `/webhook`, `/dashboard`, `/demo`, `/health` |
+| `src/server.ts` | Routes: `/webhook`, `/payments/razorpay/<clinic>`, `/dashboard`, `/demo`, `/health` |
 | `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), media download, signature check, webhook parsing (messages, staff echoes, failed deliveries) |
 | `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, sessions, wrong-password limits, activity log |
 | `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |
@@ -58,6 +58,8 @@ clinic-whatsapp-receptionist/
 | `src/db.ts` | SQLite schema and queries |
 | `src/clinic.ts` | Clinic file format |
 | `src/time.ts` | Clinic-local dates and times |
+| `src/deposits.ts` | Advance deposits: holding a slot, sending the link, paid notices, releasing unpaid holds, moving a deposit on reschedule |
+| `src/razorpay.ts` | Razorpay Payment Links client (swappable `PaymentGateway`) and webhook signature check |
 | `src/voice.ts` | Voice notes: Sarvam AI speech-to-text client (swappable `Transcriber`) |
 
 ## Data
@@ -71,5 +73,6 @@ clinic-whatsapp-receptionist/
 | `handovers` | Chats that need staff, open or resolved |
 | `seen_messages` | WhatsApp message ids already handled |
 | `summaries_sent` | Which nightly summaries went out |
+| `payments` | Advance deposits: appointment, amount, hold end, Razorpay link, status (new, awaiting, paid, expired, cancelled, waived, failed, refund_due) |
 | `follow_ups` | One planned follow-up per attended visit: rule, due date, status (pending, sent, accepted, declined, skipped, cancelled, failed) |
 | `review_requests` | One row per attended appointment: review request sent, skipped (asked recently) or failed |

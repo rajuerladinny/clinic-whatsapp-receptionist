@@ -3,16 +3,32 @@ import {
   type Appointment, type Db, bookedTimesOn, countBookedAt, getAppointment, insertAppointment,
   setAppointmentStatus, upcomingForPatient,
 } from "./db.js";
+import { type Doctor, calendarIds, findDoctor, multiDoctor } from "./doctors.js";
 import { addDays, fromMinutes, localParts, localToUtc, toMinutes, weekdayOf } from "./time.js";
 
 // Patients cannot book a slot that starts sooner than this.
 const MIN_NOTICE_MS = 30 * 60 * 1000;
 
 export type SlotResult =
-  | { open: true; date: string; slots: string[] }
-  | { open: false; date: string; reason: string };
+  | { open: true; date: string; slots: string[]; doctor?: string }
+  | { open: false; date: string; reason: string; doctor?: string };
 
-export function availableSlots(db: Db, clinic: ClinicProfile, date: string, now = Date.now()): SlotResult {
+/** The doctor a booking is for, or an error naming the doctors to choose from. */
+export function pickDoctor(clinic: ClinicProfile, doctorId: string | undefined): { doctor: Doctor } | { error: string } {
+  const doctor = findDoctor(clinic, doctorId);
+  if (doctor && (doctorId || !multiDoctor(clinic))) return { doctor };
+  const list = clinic.doctors.map((d) => `${d.id} (${d.name})`).join(", ");
+  return { error: `${doctorId ? `Unknown doctor "${doctorId}"` : "Say which doctor"}. Doctors: ${list}.` };
+}
+
+export function availableSlots(db: Db, clinic: ClinicProfile, date: string, now = Date.now(), doctorId?: string): SlotResult {
+  const picked = pickDoctor(clinic, doctorId);
+  if ("error" in picked) return { open: false, date, reason: picked.error };
+  const r = slotsFor(db, clinic, picked.doctor, date, now);
+  return multiDoctor(clinic) ? { ...r, doctor: picked.doctor.name } : r;
+}
+
+function slotsFor(db: Db, clinic: ClinicProfile, doctor: Doctor, date: string, now: number): SlotResult {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) {
     return { open: false, date, reason: "Invalid date. Use YYYY-MM-DD." };
   }
@@ -22,16 +38,19 @@ export function availableSlots(db: Db, clinic: ClinicProfile, date: string, now 
     return { open: false, date, reason: `Bookings open only ${clinic.bookingDaysAhead} days ahead.` };
   }
   if (clinic.holidays.includes(date)) return { open: false, date, reason: "Clinic is closed (holiday)." };
-  const ranges = clinic.hours[weekdayOf(date)];
-  if (ranges.length === 0) return { open: false, date, reason: "Clinic is closed on this day." };
+  if (doctor.daysOff.includes(date)) return { open: false, date, reason: `${doctor.name} is on leave that day.` };
+  const ranges = doctor.hours[weekdayOf(date)];
+  if (ranges.length === 0) {
+    return { open: false, date, reason: multiDoctor(clinic) ? `${doctor.name} does not see patients on this day.` : "Clinic is closed on this day." };
+  }
 
-  const booked = bookedTimesOn(db, clinic.id, date);
+  const booked = bookedTimesOn(db, clinic.id, date, calendarIds(clinic, doctor));
   const slots: string[] = [];
   for (const [start, end] of ranges) {
-    for (let m = toMinutes(start); m + clinic.slotMinutes <= toMinutes(end); m += clinic.slotMinutes) {
+    for (let m = toMinutes(start); m + doctor.slotMinutes <= toMinutes(end); m += doctor.slotMinutes) {
       const t = fromMinutes(m);
       if (localToUtc(date, t, clinic.timezone) < now + MIN_NOTICE_MS) continue;
-      if ((booked.get(t) ?? 0) >= clinic.patientsPerSlot) continue;
+      if ((booked.get(t) ?? 0) >= doctor.patientsPerSlot) continue;
       slots.push(t);
     }
   }
@@ -45,19 +64,23 @@ export function bookAppointment(
   db: Db,
   clinic: ClinicProfile,
   waId: string,
-  input: { patientName: string; date: string; time: string; reason: string },
+  input: { patientName: string; date: string; time: string; reason: string; doctorId?: string },
   now = Date.now(),
 ): BookResult {
   const name = input.patientName.trim().slice(0, 80);
   if (!name) return { ok: false, error: "Patient name is required. Ask the patient for it." };
+  const picked = pickDoctor(clinic, input.doctorId);
+  if ("error" in picked) return { ok: false, error: picked.error };
+  const doctor = picked.doctor;
   return db.transaction((): BookResult => {
-    const slots = availableSlots(db, clinic, input.date, now);
+    const slots = slotsFor(db, clinic, doctor, input.date, now);
     if (!slots.open) return { ok: false, error: slots.reason };
     if (!slots.slots.includes(input.time)) {
       return { ok: false, error: `${input.time} is not free on ${input.date}. Free slots: ${slots.slots.join(", ")}` };
     }
     const sameDay = upcomingForPatient(db, clinic.id, waId, now).find(
-      (a) => a.date === input.date && a.patient_name.toLowerCase() === name.toLowerCase(),
+      (a) => a.date === input.date && a.patient_name.toLowerCase() === name.toLowerCase() &&
+        (calendarIds(clinic, doctor)?.includes(a.doctor_id) ?? true), // seeing two different doctors the same day is fine
     );
     if (sameDay) {
       return {
@@ -65,7 +88,7 @@ export function bookAppointment(
         error: `${name} already has appointment #${sameDay.id} at ${sameDay.time} that day. Ask if they want to reschedule it instead.`,
       };
     }
-    if (countBookedAt(db, clinic.id, input.date, input.time) >= clinic.patientsPerSlot) {
+    if (countBookedAt(db, clinic.id, input.date, input.time, calendarIds(clinic, doctor)) >= doctor.patientsPerSlot) {
       return { ok: false, error: "That slot was just taken. Offer another time." };
     }
     const appointment = insertAppointment(db, {
@@ -76,6 +99,7 @@ export function bookAppointment(
       time: input.time,
       start_at: localToUtc(input.date, input.time, clinic.timezone),
       reason: input.reason.trim().slice(0, 200),
+      doctor_id: doctor.id,
     }, now);
     return { ok: true, appointment };
   })();

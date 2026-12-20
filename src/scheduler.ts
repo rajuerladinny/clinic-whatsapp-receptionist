@@ -1,3 +1,4 @@
+import { doctorLabel } from "./doctors.js";
 import type { ClinicProfile } from "./clinic.js";
 import {
   type Appointment, activeAppointmentsBetween, addMessage, allClinics, appointmentsOn, attendedWithoutReview,
@@ -57,10 +58,13 @@ export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now())
 
 async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointment, which: "evening" | "short", now: number) {
   const when = friendly(appt.date, appt.time);
+  // With several doctors, say whose appointment it is (inside the clinic value, so the approved template still fits).
+  const doctor = doctorLabel(clinic, appt.doctor_id);
+  const where = doctor ? `${clinic.name} (${doctor})` : clinic.name;
   const lead = which === "evening" ? "kal" : "aaj";
   const text =
-    `Namaste ${appt.patient_name} 🙏\nReminder: ${clinic.name} mein aapka appointment ${lead} *${when}* par hai.\n` +
-    `Your appointment at ${clinic.name} is on ${when}. Please confirm or reschedule.`;
+    `Namaste ${appt.patient_name} 🙏\nReminder: ${where} mein aapka appointment ${lead} *${when}* par hai.\n` +
+    `Your appointment at ${where} is on ${when}. Please confirm or reschedule.`;
   const patient = getPatient(ctx.db, clinic.id, appt.wa_id);
   try {
     if (patient && now - patient.last_inbound_at < SERVICE_WINDOW_MS) {
@@ -72,7 +76,7 @@ async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointmen
     } else {
       await ctx.sender.sendTemplate(
         clinic, appt.wa_id, clinic.templates.reminder,
-        [appt.patient_name, clinic.name, when],
+        [appt.patient_name, where, when],
         [`CONFIRM:${appt.id}`, `RESCHEDULE:${appt.id}`],
       );
     }

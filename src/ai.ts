@@ -4,6 +4,7 @@ import { availableSlots, bookAppointment, cancelForPatient } from "./booking.js"
 import { config } from "./config.js";
 import { type Appointment, type Db, type MessageRow, upcomingForPatient } from "./db.js";
 import { depositNoteForCancel, depositsOn, planDeposit } from "./deposits.js";
+import { doctorLabel, doctorsOf, multiDoctor } from "./doctors.js";
 import { addDays, friendly, localParts } from "./time.js";
 
 /** The part of the Anthropic client we use, so tests can pass a fake. */
@@ -25,7 +26,7 @@ export const FALLBACK_REPLY_HI =
 
 const MAX_TOOL_ROUNDS = 6;
 
-const TOOLS: Anthropic.Tool[] = [
+const BASE_TOOLS: Anthropic.Tool[] = [
   {
     name: "check_available_slots",
     description:
@@ -90,10 +91,40 @@ const TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** The tools for this clinic. With several doctors, slots and bookings also take a doctor_id. */
+export function toolsFor(clinic: ClinicProfile): Anthropic.Tool[] {
+  if (!multiDoctor(clinic)) return BASE_TOOLS;
+  const doctorId = {
+    type: "string",
+    enum: clinic.doctors.map((d) => d.id),
+    description: "Which doctor's calendar: the id from the clinic details' doctors list",
+  };
+  return BASE_TOOLS.map((t) => {
+    if (t.name !== "check_available_slots" && t.name !== "book_appointment") return t;
+    const schema = t.input_schema as { properties: Record<string, unknown>; required: string[] };
+    return {
+      ...t,
+      description: `${t.description} Always give the doctor_id.`,
+      input_schema: {
+        ...t.input_schema,
+        properties: { doctor_id: doctorId, ...schema.properties },
+        required: ["doctor_id", ...schema.required],
+      },
+    } as Anthropic.Tool;
+  });
+}
+
 export function buildSystemPrompt(clinic: ClinicProfile): string {
+  const multi = multiDoctor(clinic);
   const details = {
     clinic: clinic.name,
-    doctor: clinic.doctorName,
+    ...(multi ? {
+      doctors: doctorsOf(clinic).map((d) => ({
+        doctor_id: d.id, name: d.name, speciality: d.speciality, hours: d.hours,
+        ...(d.daysOff.length ? { days_off: d.daysOff } : {}),
+        appointment_length_minutes: d.slotMinutes,
+      })),
+    } : { doctor: clinic.doctorName }),
     speciality: clinic.speciality,
     address: clinic.address,
     map_link: clinic.mapLink,
@@ -102,7 +133,7 @@ export function buildSystemPrompt(clinic: ClinicProfile): string {
     services: clinic.services,
     opening_hours: clinic.hours,
     holidays: clinic.holidays,
-    appointment_length_minutes: clinic.slotMinutes,
+    ...(multi ? {} : { appointment_length_minutes: clinic.slotMinutes }),
     faq: clinic.faq,
     notes: clinic.extraNotes,
     ...(depositsOn(clinic) ? {
@@ -123,7 +154,8 @@ What you do:
 - Answer questions about timings, fees, address, services and the doctor, using ONLY the clinic details below.
 - Book, reschedule and cancel appointments with the tools. Always check free slots with the tool before offering times, offer at most 4 times, and ask for the patient's name before booking. After booking, confirm name, day, date and time.
 - Interpret "kal", "parson", "Monday", "next week" using today's date given below.
-
+${multi ? `- This clinic has more than one doctor, each with their own calendar and hours (see "doctors"). Find out which doctor the patient wants before checking slots. If they don't mind, suggest one by speciality or offer the doctor with the earliest free time. Never book a doctor the patient did not agree to. Name the doctor when you offer times and when you confirm. When rescheduling, keep the same doctor unless the patient asks to change.
+` : ""}
 Strict rules:
 - Never give medical advice, diagnosis, medicine names or dosages, or interpret reports. Say the doctor will advise at the visit, and offer an appointment.
 - If the patient describes an emergency (chest pain, breathing trouble, heavy bleeding, unconscious, poisoning, severe injury, pregnancy emergency), tell them to call 108 or go to the nearest hospital immediately, and call handover_to_staff with kind "urgent".
@@ -178,7 +210,7 @@ export async function runReceptionist(opts: {
         { type: "text", text: buildSystemPrompt(clinic), cache_control: { type: "ephemeral" } },
         { type: "text", text: nowNote },
       ],
-      tools: TOOLS,
+      tools: toolsFor(clinic),
       messages,
     });
 
@@ -223,13 +255,14 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
   const { db, clinic, waId, now, result } = ctx;
   switch (name) {
     case "check_available_slots":
-      return availableSlots(db, clinic, String(input.date ?? ""), now);
+      return availableSlots(db, clinic, String(input.date ?? ""), now, input.doctor_id === undefined ? undefined : String(input.doctor_id));
     case "book_appointment": {
       const r = bookAppointment(db, clinic, waId, {
         patientName: String(input.patient_name ?? ""),
         date: String(input.date ?? ""),
         time: String(input.time ?? ""),
         reason: String(input.reason ?? ""),
+        doctorId: input.doctor_id === undefined ? undefined : String(input.doctor_id),
       }, now);
       if (!r.ok) return { booked: false, error: r.error };
       result.booked.push(r.appointment);
@@ -241,11 +274,13 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
         : plan.kind === "already_paid"
           ? { required: false, already_paid: plan.amount, note: "The advance the patient paid earlier covers this booking. Tell them it is confirmed with no new payment." }
           : undefined;
-      return { booked: true, appointment_id: a.id, patient_name: a.patient_name, when: friendly(a.date, a.time), date: a.date, time: a.time, ...(deposit ? { deposit } : {}) };
+      const doctor = doctorLabel(clinic, a.doctor_id);
+      return { booked: true, appointment_id: a.id, patient_name: a.patient_name, ...(doctor ? { doctor } : {}), when: friendly(a.date, a.time), date: a.date, time: a.time, ...(deposit ? { deposit } : {}) };
     }
     case "list_my_appointments":
       return upcomingForPatient(db, clinic.id, waId, now).map((a) => ({
-        appointment_id: a.id, patient_name: a.patient_name, when: friendly(a.date, a.time), date: a.date, time: a.time, status: a.status,
+        appointment_id: a.id, patient_name: a.patient_name, ...(multiDoctor(clinic) ? { doctor: doctorLabel(clinic, a.doctor_id), doctor_id: a.doctor_id || clinic.doctors[0].id } : {}),
+        when: friendly(a.date, a.time), date: a.date, time: a.time, status: a.status,
       }));
     case "cancel_appointment": {
       const id = Number(input.appointment_id);

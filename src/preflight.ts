@@ -3,6 +3,7 @@
 // Every check only reads, except the optional test alert, which sends one template.
 import type { ClinicProfile } from "./clinic.js";
 import { depositsOn } from "./deposits.js";
+import { doctorsOf, multiDoctor } from "./doctors.js";
 import { RazorpayGateway } from "./razorpay.js";
 
 export type Level = "ok" | "warn" | "fail";
@@ -75,6 +76,12 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   else add("ok", "Staff phones", clinic.staffPhones.map((p) => `+${p}`).join(", "));
   const openDays = Object.values(clinic.hours).filter((d) => d.length > 0).length;
   add(openDays ? "ok" : "fail", "Opening hours", openDays ? `${openDays} day(s) a week` : "no open days: nothing can be booked.");
+  if (multiDoctor(clinic)) {
+    const ds = doctorsOf(clinic);
+    const closed = ds.filter((d) => !Object.values(d.hours).some((r) => r.length > 0));
+    if (closed.length) add("fail", "Doctors", `${closed.map((d) => d.name).join(", ")} ha${closed.length > 1 ? "ve" : "s"} no hours, so patients can't book them.`);
+    else add("ok", "Doctors", ds.map((d) => `${d.name}: ${Object.values(d.hours).filter((r) => r.length > 0).length} day(s) a week`).join("; "));
+  }
   if (/example|change|replace|sample|test|1234/i.test(clinic.dashboardKey) || clinic.dashboardKey.length < 24) {
     add("fail", "Dashboard key", "looks like a sample or is short; use 24+ random characters (e.g. `openssl rand -hex 16`).");
   } else add("ok", "Dashboard key", "long and random-looking");

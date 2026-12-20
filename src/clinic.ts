@@ -32,6 +32,22 @@ export const ClinicProfile = z.object({
     mon: day, tue: day, wed: day, thu: day, fri: day, sat: day, sun: day,
   }),
   holidays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).default([]),
+  // Clinics with more than one doctor: each doctor gets their own calendar. Leave empty for a
+  // one-doctor clinic (then doctorName, hours and the slot settings above are the calendar).
+  // A doctor's hours, slot length and patients per slot default to the clinic's; the clinic's
+  // holidays apply to everyone, and daysOff adds a doctor's own leave days. List the clinic's
+  // original doctor first: appointments booked before doctors were added count as theirs.
+  doctors: z.array(z.object({
+    id: z.string().regex(/^[a-z0-9-]+$/, "lowercase letters, numbers and dashes"),
+    name: z.string().min(1).max(60),
+    speciality: z.string().max(60).default(""),
+    hours: z.object({ mon: day, tue: day, wed: day, thu: day, fri: day, sat: day, sun: day }).optional(),
+    daysOff: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).default([]),
+    slotMinutes: z.number().int().min(5).max(120).optional(),
+    patientsPerSlot: z.number().int().min(1).max(10).optional(),
+  })).default([])
+    .refine((d) => new Set(d.map((x) => x.id)).size === d.length, "doctor ids must be different")
+    .refine((d) => d.length !== 1, "list two or more doctors, or none for a one-doctor clinic"),
   slotMinutes: z.number().int().min(5).max(120).default(15),
   patientsPerSlot: z.number().int().min(1).max(10).default(1),
   bookingDaysAhead: z.number().int().min(1).max(90).default(14),

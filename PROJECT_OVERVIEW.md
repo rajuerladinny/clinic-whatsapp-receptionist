@@ -46,7 +46,7 @@ clinic-whatsapp-receptionist/
 | `src/index.ts` | Starts the server and the scheduler |
 | `src/config.ts` | Environment variables |
 | `src/server.ts` | Routes: `/webhook`, `/dashboard`, `/demo`, `/health` |
-| `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), signature check, webhook parsing (messages, staff echoes, failed deliveries) |
+| `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), media download, signature check, webhook parsing (messages, staff echoes, failed deliveries) |
 | `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, sessions, wrong-password limits, activity log |
 | `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
@@ -58,6 +58,7 @@ clinic-whatsapp-receptionist/
 | `src/db.ts` | SQLite schema and queries |
 | `src/clinic.ts` | Clinic file format |
 | `src/time.ts` | Clinic-local dates and times |
+| `src/voice.ts` | Voice notes: Sarvam AI speech-to-text client (swappable `Transcriber`) |
 
 ## Data
 

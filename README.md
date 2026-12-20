@@ -110,7 +110,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    A["Claude can't answer, patient asks for a person,<br/>complaint, emergency, or a voice note arrives"] --> B["Hand-over saved<br/>shown under Needs attention"]
+    A["Claude can't answer, patient asks for a person,<br/>complaint, emergency, or a voice note or photo it can't read"] --> B["Hand-over saved<br/>shown under Needs attention"]
     B --> C["staff_alert template to staff phones<br/>with a link to the chat"]
     C --> D{"How staff reply"}
     D -- "Dashboard: Take over" --> E["Bot paused for this chat<br/>staff reply from the dashboard"]
@@ -140,7 +140,8 @@ When staff mark a visit **Came**, the app plans a follow-up from the clinic's ru
 - **Failed deliveries are visible.** When WhatsApp reports that a reminder or reply was not delivered, it is logged and noted in the patient's chat on the dashboard.
 - **Personal sign-ins.** Each owner and staff member has their own sign-in (scrypt-hashed password, 30-day session cookie that scripts can't read, CSRF checks on every form, 5 wrong tries lock the number for 15 minutes). The activity log shows who marked a visit, cancelled, replied or took over a chat. Removing a person or sending them a new sign-in link signs them out everywhere.
 - **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
-- **Cost guard.** At most 30 AI replies per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
+- **Voice notes are checked, not trusted.** The receptionist knows a voice-note transcript can be wrong, repeats the name, day and time back before booking, and asks the patient to type when it makes no sense.
+- **Cost guard.** At most 30 AI replies and 10 voice notes per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
 - **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
 
 For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md).
@@ -157,8 +158,8 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Personal staff sign-ins with an activity log, instead of a shared dashboard link
 - [x] Google review request after a visit
 - [x] Follow-up reminders ("your 6-month check-up is due")
+- [x] Voice notes understood in Hindi, Hinglish, English and 20 other Indian languages (Sarvam AI)
 - [ ] First run against the live Claude API and a Meta test number
-- [ ] Voice-note understanding (Hindi and regional languages)
 - [ ] Payment link for advance booking
 - [ ] Regional languages beyond Hindi
 - [ ] Separate calendars per doctor (Multi-doctor plan)
@@ -172,7 +173,8 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Google review request after a visit marked Came, at most once every 6 months per patient
 - Follow-up reminders from per-clinic rules, with Book a time / Not now buttons; staff can change or remove each one
 - Hand-over kinds: unanswered, patient request, urgent, complaint
-- Voice notes, photos and documents: polite "please type" reply plus a staff alert
+- Voice notes turned into text with Sarvam AI and answered like typed messages; staff see them as `[Voice note] ...` in the chat
+- Photos and documents (and voice notes that can't be understood): polite "please type" reply plus a staff alert
 - Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
 - Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; activity log of who did what
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
@@ -225,7 +227,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 79 tests: booking, conversation flow, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
+npm test            # 89 tests: booking, conversation flow, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
 npm run typecheck
 ```
 
@@ -245,6 +247,9 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Used in dashboard links sent to staff |
 | `DATABASE_PATH` | `./data/receptionist.db` | SQLite file |
 | `DEMO_MODE` | `false` | Turns on `/demo/<clinic-id>` |
+| `SARVAM_API_KEY` | empty (voice notes off) | Sarvam AI key for turning voice notes into text |
+| `SARVAM_STT_MODE` | `codemix` | Sarvam output style: `codemix` (English words in English), `transcribe`, `translit` (all in English letters) |
+| `VOICE_MAX_PER_PATIENT_PER_HOUR` | `10` | Cost guard for voice notes |
 
 Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, Google review link and timing, follow-up rules, template names) live in the clinic file.
 
@@ -255,13 +260,14 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 | Claude Haiku 5.5 | about ₹0.03 to ₹0.05 per reply |
 | WhatsApp replies to patients (service) | first 1,000 a month per number free in India |
 | WhatsApp reminders (utility templates) | about ₹0.12 to ₹0.15 each, free when sent as buttons inside the 24-hour window |
+| Sarvam AI speech-to-text | billed by Sarvam for the audio sent; check sarvam.ai pricing before quoting clinics |
 | WhatsApp follow-up reminders | free inside the 24-hour window; otherwise one template message (Meta may price it as Marketing) |
 | WhatsApp review requests | free inside the 24-hour window; otherwise one template message (Meta may price it as Marketing) |
 | Render Starter + 1 GB disk | about $7.25 a month, shared by all clinics |
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Voice notes and photos are not understood. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

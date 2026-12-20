@@ -22,6 +22,14 @@ export const config = {
   // Meta Graph API base. Some providers expose the same API under their own URL.
   whatsappApiBase: env("WHATSAPP_API_BASE", "https://graph.facebook.com/v24.0").replace(/\/$/, ""),
 
+  // Sarvam AI speech-to-text, for patients' voice notes. Leave the key empty to turn voice
+  // notes off: patients are then asked to type, and staff are alerted.
+  sarvamApiKey: env("SARVAM_API_KEY"),
+  sarvamApiBase: env("SARVAM_API_BASE", "https://api.sarvam.ai").replace(/\/$/, ""),
+  sarvamSttMode: env("SARVAM_STT_MODE", "codemix"),
+  // Cost guard: maximum voice notes transcribed per patient per hour.
+  voiceMaxPerPatientPerHour: Number(env("VOICE_MAX_PER_PATIENT_PER_HOUR", "10")),
+
   // Demo chat page at /demo/<clinicId> for showing doctors how it works.
   demoMode: env("DEMO_MODE", "false") === "true",
 };

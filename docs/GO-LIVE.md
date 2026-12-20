@@ -44,6 +44,7 @@ Add these on Render. Don't paste them in chat or commit them to the repository.
 | `WHATSAPP_VERIFY_TOKEN` | a long random word (Render can generate it) |
 | `ANTHROPIC_API_KEY` | your Claude key |
 | `PUBLIC_BASE_URL` | `https://<your-app>.onrender.com` |
+| `SARVAM_API_KEY` | your Sarvam AI key (sign up at sarvam.ai), so voice notes are understood. Optional |
 | `DEMO_MODE` | `false` once a real clinic is live (it keeps `/demo` public) |
 
 Then, from Render's **Shell** tab, load the clinic and create the owner's dashboard sign-in:
@@ -90,7 +91,10 @@ Message the clinic number and check each of these. Watch the dashboard and the R
 - [ ] Ask to move it, then cancel it. The dashboard follows.
 - [ ] "Chest pain" gets the 108 / hospital message and an URGENT staff alert, and the bot goes quiet in that chat.
 - [ ] Asking for medicine advice is politely refused.
-- [ ] A voice note gets the "please type" reply and a staff alert.
+- [ ] A short voice note in Hindi ("kal subah appointment chahiye") gets a proper answer, and
+      the dashboard chat shows it as `[Voice note] ...`. A voice note longer than about 30 seconds
+      gets the "send a shorter one or type" reply and a staff alert. (Without `SARVAM_API_KEY`,
+      every voice note gets the "please type" reply and a staff alert.)
 - [ ] Take over a chat on the dashboard, reply from there, then hand it back. The **Staff** page's activity log shows your name on each step.
 - [ ] Book a slot 3+ hours ahead and check the reminder arrives with Confirm and Reschedule. Tap Confirm.
 - [ ] The nightly summary arrives at `dailySummaryHour`.

@@ -38,6 +38,9 @@ export const ClinicProfile = z.object({
   // Reminder and summary times (clinic local hour, 0-23).
   eveningReminderHour: z.number().int().min(0).max(23).default(19),
   dailySummaryHour: z.number().int().min(0).max(23).default(21),
+  // Turn patients' voice notes into text (needs SARVAM_API_KEY on the server). Set false if the
+  // clinic does not want recordings sent to the speech-to-text service.
+  voiceNotes: z.boolean().default(true),
   // How long the bot stays quiet in a chat after staff take over or reply.
   botPauseHours: z.number().min(1).max(72).default(12),
   // Secret key for the clinic dashboard link. Long and random.

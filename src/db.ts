@@ -145,6 +145,19 @@ CREATE TABLE IF NOT EXISTS review_requests (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS review_requests_patient ON review_requests (clinic_id, wa_id, status, created_at);
+CREATE TABLE IF NOT EXISTS follow_ups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  appointment_id INTEGER NOT NULL UNIQUE,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  patient_name TEXT NOT NULL,
+  rule_name TEXT NOT NULL,
+  due_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS follow_ups_due ON follow_ups (status, due_date);
 CREATE TABLE IF NOT EXISTS summaries_sent (
   clinic_id TEXT NOT NULL,
   date TEXT NOT NULL,
@@ -381,6 +394,69 @@ export function reviewStatuses(db: Db, ids: number[]): Map<number, ReviewStatus>
 
 export function hasOpenHandover(db: Db, clinicId: string, waId: string): boolean {
   return !!db.prepare("SELECT 1 FROM handovers WHERE clinic_id = ? AND wa_id = ? AND status = 'open' LIMIT 1").get(clinicId, waId);
+}
+
+// ---------- follow-up reminders ----------
+
+/** pending: waiting for its day; sent; accepted: patient tapped "Book a time"; declined: "Not now";
+ *  skipped: not sent (already booked, or too late); cancelled: removed by staff or replaced; failed. */
+export type FollowUpStatus = "pending" | "sent" | "accepted" | "declined" | "skipped" | "cancelled" | "failed";
+
+export interface FollowUp {
+  id: number;
+  appointment_id: number;
+  clinic_id: string;
+  wa_id: string;
+  patient_name: string;
+  rule_name: string;
+  due_date: string;
+  status: FollowUpStatus;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Plans (or re-plans) the follow-up for one visit, and cancels the patient's older pending ones. */
+export function saveFollowUp(db: Db, appt: Appointment, ruleName: string, dueDate: string, now: number): FollowUp {
+  return db.transaction(() => {
+    db.prepare(
+      "UPDATE follow_ups SET status = 'cancelled', updated_at = ? WHERE clinic_id = ? AND wa_id = ? AND status = 'pending' AND appointment_id != ?",
+    ).run(now, appt.clinic_id, appt.wa_id, appt.id);
+    db.prepare(
+      `INSERT INTO follow_ups (appointment_id, clinic_id, wa_id, patient_name, rule_name, due_date, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+       ON CONFLICT (appointment_id) DO UPDATE SET rule_name = excluded.rule_name, due_date = excluded.due_date,
+         status = 'pending', updated_at = excluded.updated_at`,
+    ).run(appt.id, appt.clinic_id, appt.wa_id, appt.patient_name, ruleName, dueDate, now, now);
+    return db.prepare("SELECT * FROM follow_ups WHERE appointment_id = ?").get(appt.id) as FollowUp;
+  })();
+}
+
+/** Staff removed the follow-up, or the visit is no longer marked Came. Only an unsent one changes. */
+export function cancelFollowUp(db: Db, appointmentId: number, now: number): void {
+  db.prepare("UPDATE follow_ups SET status = 'cancelled', updated_at = ? WHERE appointment_id = ? AND status = 'pending'")
+    .run(now, appointmentId);
+}
+
+export function setFollowUpStatus(db: Db, id: number, status: FollowUpStatus, now: number): void {
+  db.prepare("UPDATE follow_ups SET status = ?, updated_at = ? WHERE id = ?").run(status, now, id);
+}
+
+export function getFollowUp(db: Db, id: number): FollowUp | undefined {
+  return db.prepare("SELECT * FROM follow_ups WHERE id = ?").get(id) as FollowUp | undefined;
+}
+
+/** Pending follow-ups due on or before this date (each clinic's own date is checked by the caller). */
+export function pendingFollowUpsDueBy(db: Db, date: string): FollowUp[] {
+  return db.prepare("SELECT * FROM follow_ups WHERE status = 'pending' AND due_date <= ? ORDER BY due_date, id").all(date) as FollowUp[];
+}
+
+/** Appointment id -> follow-up, for the dashboard. */
+export function followUpsFor(db: Db, appointmentIds: number[]): Map<number, FollowUp> {
+  if (appointmentIds.length === 0) return new Map();
+  const rows = db
+    .prepare(`SELECT * FROM follow_ups WHERE appointment_id IN (${appointmentIds.map(() => "?").join(",")})`)
+    .all(...appointmentIds) as FollowUp[];
+  return new Map(rows.map((f) => [f.appointment_id, f]));
 }
 
 // ---------- hand-overs ----------

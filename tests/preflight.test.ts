@@ -34,6 +34,7 @@ const goodTemplates = [
   template("appointment_reminder", "Namaste {{1}}, appointment at {{2}} on {{3}}.", 2),
   template("staff_alert", "Patient {{1}} needs the clinic team: {{2}}. Open the chat: {{3}}"),
   template("daily_summary", "{{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}} {{8}}"),
+  template("follow_up_reminder", "Namaste {{1}}, your {{2}} at {{3}} is due. Would you like to book a time?", 2),
   template("review_request", "Namaste {{1}}, thank you for visiting {{2}}. Please share your experience on Google: {{3}}"),
 ];
 

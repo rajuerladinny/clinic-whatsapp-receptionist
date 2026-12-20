@@ -129,6 +129,6 @@ describe("Google review requests", () => {
     expect(find(checkSettings(env, s.clinic)).level).toBe("warn");
     expect(find(checkSettings(env, { ...s.clinic, reviews: { ...reviews, link: "https://example.com/r" } })).level).toBe("warn");
     expect(find(checkSettings(env, { ...s.clinic, reviews })).level).toBe("ok");
-    expect(expectedTemplates({ ...s.clinic, reviews }).at(-1)).toEqual({ name: "review_request", params: 3, quickReplies: 0 });
+    expect(expectedTemplates({ ...s.clinic, reviews })).toContainEqual({ name: "review_request", params: 3, quickReplies: 0 });
   });
 });

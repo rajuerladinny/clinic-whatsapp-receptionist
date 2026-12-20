@@ -33,6 +33,15 @@
   "eveningReminderHour": 19,
   "dailySummaryHour": 21,
   "botPauseHours": 12,
+  "followUps": {
+    "rules": [
+      { "name": "root canal review", "afterDays": 7, "match": ["root canal", "rct"] },
+      { "name": "braces adjustment", "afterDays": 30, "match": ["braces", "aligner"] },
+      { "name": "6-month check-up", "afterDays": 180, "match": ["cleaning", "check-up", "checkup", "scaling"] }
+    ],
+    "defaultRule": "6-month check-up",
+    "sendHour": 11
+  },
   "dashboardKey": "replace-with-a-long-random-key-1234",
   "templates": {
     "language": "en",

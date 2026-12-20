@@ -3,6 +3,7 @@ import {
   type Appointment, activeAppointmentsBetween, addMessage, allClinics, appointmentsOn, attendedWithoutReview,
   claimSummary, dayStats, getPatient, hasOpenHandover, lastReviewSentAt, markReminderSent, recordReview, setReviewStatus,
 } from "./db.js";
+import { runFollowUps } from "./followups.js";
 import { type AppCtx, dashboardLink } from "./handler.js";
 import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
 
@@ -16,7 +17,7 @@ const MIN_LEAD_FOR_REMINDER_MS = 3 * HOUR;
 export const REVIEW_MAX_AGE_MS = 72 * HOUR;
 const DAY = 24 * HOUR;
 
-/** Runs every minute: sends due reminders and the nightly summary. Safe to run repeatedly. */
+/** Runs every minute: sends due reminders, review requests, follow-ups and the nightly summary. Safe to run repeatedly. */
 export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now()): Promise<void> {
   const clinics = new Map(allClinics(ctx.db).map((c) => [c.id, c]));
 
@@ -40,6 +41,8 @@ export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now())
     const clinic = clinics.get(appt.clinic_id);
     if (clinic) await maybeAskForReview(ctx, clinic, appt, now);
   }
+
+  await runFollowUps(ctx, clinics, now);
 
   for (const clinic of clinics.values()) {
     const local = localParts(now, clinic.timezone);

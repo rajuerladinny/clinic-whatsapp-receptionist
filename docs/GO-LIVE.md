@@ -110,8 +110,23 @@ approved in the clinic's language, or a staff phone that is not a test recipient
    `review_request` template, and run `add-clinic` again. From then on, every patient
    marked **Came** on the dashboard gets one message about 2 hours later (9 AM to 8 PM only),
    at most once every 6 months. Staff must mark visits for this to work.
-3. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
-4. For the first week, read every chat on the dashboard each evening. Note wrong or weak
+3. Set the follow-up rules with the doctor. Ask which visits need a follow-up and after how
+   long, and which words in the booking reason mean that visit. For example:
+   ```json
+   "followUps": {
+     "rules": [
+       { "name": "root canal review", "afterDays": 7, "match": ["root canal", "rct"] },
+       { "name": "6-month check-up", "afterDays": 180, "match": ["cleaning", "check-up"] }
+     ],
+     "defaultRule": "6-month check-up"
+   }
+   ```
+   Leave out `defaultRule` if visits that match no rule should get no follow-up. The `name`
+   is shown to the patient ("your root canal review is due"), so write it in plain words.
+   Submit the `follow_up_reminder` template and run `add-clinic` again. Staff can change or
+   remove any follow-up on the day view after marking a visit **Came**.
+4. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
+5. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 
 **To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo

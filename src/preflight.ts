@@ -30,6 +30,7 @@ export function expectedTemplates(clinic: ClinicProfile): { name: string; params
     { name: clinic.templates.staffAlert, params: 3, quickReplies: 0 },
     { name: clinic.templates.dailySummary, params: 8, quickReplies: 0 },
     ...(clinic.reviews.link ? [{ name: clinic.templates.reviewRequest, params: 3, quickReplies: 0 }] : []),
+    ...(clinic.followUps.rules.length ? [{ name: clinic.templates.followUp, params: 3, quickReplies: 2 }] : []),
   ];
 }
 
@@ -61,6 +62,13 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   } else if (!/(^|\.)(google\.[a-z.]+|g\.page)$/i.test(new URL(clinic.reviews.link).hostname)) {
     add("warn", "Google review link", `${clinic.reviews.link} is not a Google address; check it opens the clinic's review box.`);
   } else add("ok", "Google review link", `${clinic.reviews.link}, sent ${clinic.reviews.delayHours} h after a visit`);
+  const rules = clinic.followUps.rules;
+  if (rules.length === 0) {
+    add("warn", "Follow-up reminders", "no rules, so patients get no follow-up reminders. Add followUps.rules to the clinic file (see docs/GO-LIVE.md).");
+  } else {
+    add("ok", "Follow-up reminders", rules.map((r) => `${r.name} after ${r.afterDays} days`).join("; ") +
+      (clinic.followUps.defaultRule ? `; otherwise ${clinic.followUps.defaultRule}` : "; no follow-up when no rule matches"));
+  }
   if (/smile dental|example/i.test(clinic.name) || clinic.phoneNumberId === "000000000000000") {
     add("warn", "Clinic details", `"${clinic.name}" looks like the demo clinic. Replace it with the real clinic's details.`);
   }

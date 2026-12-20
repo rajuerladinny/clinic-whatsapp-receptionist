@@ -4,7 +4,7 @@ WhatsApp only allows free-form messages within 24 hours of the patient's last me
 Reminders, staff alerts and the nightly summary can go outside that window, so they use
 approved templates. Create the first three in WhatsApp Manager > Message templates, category
 **Utility**, language **English** (add a Hindi version later with the same name and
-language `hi`, then set `templates.language` in the clinic file). The fourth is only for clinics that use Google review requests.
+language `hi`, then set `templates.language` in the clinic file). The fourth is only for clinics that use Google review requests, and the fifth for follow-up reminders.
 
 Names must match the clinic file's `templates` section (defaults shown).
 
@@ -53,5 +53,21 @@ Namaste {{1}}, thank you for visiting {{2}}. Could you share your experience on 
 ```
 
 No buttons. Sample values: `Amit`, `Smile Dental Clinic`, `https://g.page/r/CaBcDeFgHiJkEBM/review`
+
+## 5. `follow_up_reminder` (sent to patients when a follow-up is due, optional)
+
+Only needed if the clinic file has `followUps.rules`. Submit it as **Utility**; Meta may move it
+to **Marketing**. It is only used when the patient has not written in the last 24 hours;
+otherwise the app sends the same words with free buttons.
+
+Body:
+
+```
+Namaste {{1}}, your {{2}} at {{3}} is due. Would you like to book a time?
+```
+
+Buttons: two **Quick reply** buttons, in this order: `Book a time`, `Not now`.
+
+Sample values: `Amit`, `6-month check-up`, `Smile Dental Clinic`
 
 After approval, `npm run preflight -- <clinic-id>` confirms each template is approved and has the number of values and buttons the app sends (it needs `businessAccountId` in the clinic file).

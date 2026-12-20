@@ -7,11 +7,12 @@ import {
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
-  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses,
+  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses, followUpsFor, cancelFollowUp,
   recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPausedUntil,
 } from "./db.js";
 import type { AppCtx } from "./handler.js";
 import { REVIEW_MAX_AGE_MS } from "./scheduler.js";
+import { followUpNote, planFollowUp } from "./followups.js";
 import { addDays, dayLabel, friendly, localParts } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
@@ -229,6 +230,20 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
 
     const appts = appointmentsOn(ctx.db, clinic.id, date);
     const reviews = reviewStatuses(ctx.db, appts.map((a) => a.id));
+    const followUps = followUpsFor(ctx.db, appts.map((a) => a.id));
+    const followUpBlock = (a: (typeof appts)[number]) => {
+      if (a.status !== "attended" || clinic.followUps.rules.length === 0) return "";
+      const fu = followUps.get(a.id);
+      const note = `<div class="meta followup">${esc(followUpNote(fu, today))}</div>`;
+      // Only a follow-up that has not gone out yet can be changed.
+      if (fu && fu.status !== "pending" && fu.status !== "cancelled") return note;
+      const current = fu?.status === "pending" ? fu.rule_name : "none";
+      const options = [...clinic.followUps.rules.map((r) => [r.name, r.name]), ["none", "No follow-up"]]
+        .map(([v, label]) => `<option value="${esc(v)}"${v === current ? " selected" : ""}>${esc(label)}</option>`).join("");
+      return `${note}<form class="followup-form" method="post" action="${nav.base}/appointments/${a.id}/follow-up">${nav.hidden()}
+        <input type="hidden" name="date" value="${date}"><select name="rule" aria-label="Follow-up for ${esc(a.patient_name)}">${options}</select>
+        <button class="btn sm">Save</button></form>`;
+    };
     const reviewNote = (a: (typeof appts)[number]) => {
       if (a.status !== "attended" || !clinic.reviews.link) return "";
       const st = reviews.get(a.id);
@@ -245,6 +260,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       return `<li><div class="time">${esc(hm)}<span>${esc(ampm)}</span></div>
         <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}</div>
           <div class="meta"><a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}${reviewNote(a)}</div>
+          ${followUpBlock(a)}
           <div class="actions">${buttons}</div></div></li>`;
     }).join("");
     const expected = appts.filter((a) => a.status === "booked" || a.status === "confirmed").length;
@@ -292,6 +308,22 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     if (appt && appt.clinic_id === clinic.id && ["attended", "no_show", "cancelled", "confirmed", "booked"].includes(status)) {
       setAppointmentStatus(ctx.db, appt.id, status);
       log(res, `Marked ${actionLabel[status] ?? status}`, `#${appt.id} ${appt.patient_name}, ${friendly(appt.date, appt.time)}`);
+      if (status === "attended") planFollowUp(ctx, clinic, appt, now());
+      else cancelFollowUp(ctx.db, appt.id, now());
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
+    res.redirect(303, nav.link(date));
+  });
+
+  r.post("/:clinicId/appointments/:id/follow-up", (req, res) => {
+    const clinic = clinicOf(res);
+    const nav = navFor(clinic, authOf(res));
+    const appt = getAppointment(ctx.db, Number(req.params.id));
+    const rule = String(req.body.rule ?? "");
+    const known = rule === "none" || clinic.followUps.rules.some((r) => r.name === rule);
+    if (appt && appt.clinic_id === clinic.id && appt.status === "attended" && known) {
+      const fu = planFollowUp(ctx, clinic, appt, now(), rule);
+      log(res, fu ? `Set follow-up: ${fu.rule_name}` : "Removed follow-up", `#${appt.id} ${appt.patient_name}${fu ? `, due ${fu.due_date}` : ""}`);
     }
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
     res.redirect(303, nav.link(date));

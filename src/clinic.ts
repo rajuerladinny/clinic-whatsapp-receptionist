@@ -55,6 +55,23 @@ export const ClinicProfile = z.object({
     // Ask the same patient again only after this many days.
     repeatAfterDays: z.number().int().min(30).max(730).default(180),
   }).default({ delayHours: 2, sendFromHour: 9, sendUntilHour: 20, repeatAfterDays: 180 }),
+  // Follow-up reminders ("your 6-month check-up is due"). When staff mark a visit "Came", the
+  // first rule whose words appear in the booking reason is planned (or `defaultRule` if none
+  // match). Staff can change or remove it on the dashboard. Off while `rules` is empty.
+  followUps: z.object({
+    rules: z.array(z.object({
+      // Shown to the patient: "your <name> at <clinic> is due".
+      name: z.string().min(1).max(40),
+      afterDays: z.number().int().min(1).max(730),
+      // Words to look for in the booking reason, e.g. ["cleaning", "check-up"].
+      match: z.array(z.string().min(1)).default([]),
+    })).default([]),
+    defaultRule: z.string().optional(),
+    // Clinic local hour to send on the due day (sent until 8 PM).
+    sendHour: z.number().int().min(7).max(19).default(11),
+  }).default({ rules: [], sendHour: 11 })
+    .refine((f) => !f.defaultRule || f.rules.some((r) => r.name === f.defaultRule), "defaultRule must be the name of one of the rules")
+    .refine((f) => new Set(f.rules.map((r) => r.name)).size === f.rules.length, "rule names must be different"),
   // Names of the approved WhatsApp message templates (see docs/whatsapp-templates.md).
   templates: z.object({
     language: z.string().default("en"),
@@ -62,9 +79,10 @@ export const ClinicProfile = z.object({
     staffAlert: z.string().default("staff_alert"),
     dailySummary: z.string().default("daily_summary"),
     reviewRequest: z.string().default("review_request"),
+    followUp: z.string().default("follow_up_reminder"),
   }).default({
     language: "en", reminder: "appointment_reminder", staffAlert: "staff_alert",
-    dailySummary: "daily_summary", reviewRequest: "review_request",
+    dailySummary: "daily_summary", reviewRequest: "review_request", followUp: "follow_up_reminder",
   }),
 });
 

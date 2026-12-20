@@ -4,7 +4,8 @@ import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
   type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, getAppointment,
-  getOrCreatePatient, getPatient, markSeen, recentMessages, setAppointmentStatus, setPausedUntil, touchInbound,
+  getFollowUp, getOrCreatePatient, getPatient, markSeen, recentMessages, setAppointmentStatus, setFollowUpStatus,
+  setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
 import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
@@ -79,9 +80,26 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   const patient = getOrCreatePatient(db, clinic.id, waId, ev.name);
   touchInbound(db, clinic.id, waId, now);
 
-  // Buttons from reminders: "CONFIRM:<id>" and "RESCHEDULE:<id>".
+  // Buttons from reminders ("CONFIRM:<id>", "RESCHEDULE:<id>", appointment ids) and from
+  // follow-up reminders ("FOLLOWUP_BOOK:<id>", "FOLLOWUP_NO:<id>", follow-up ids).
   let text = (ev.text ?? "").trim();
-  if (ev.buttonPayload) {
+  if (ev.buttonPayload?.startsWith("FOLLOWUP_")) {
+    const [action, idStr] = ev.buttonPayload.split(":");
+    const fu = getFollowUp(db, Number(idStr));
+    if (fu && fu.clinic_id === clinic.id && fu.wa_id === waId) {
+      if (action === "FOLLOWUP_NO") {
+        setFollowUpStatus(db, fu.id, "declined", now);
+        addMessage(db, clinic.id, waId, "patient", "[Not now: follow-up]", now);
+        if (patient.paused_until > now) return;
+        await reply(ctx, clinic, waId, "Theek hai 🙏 Jab bhi zaroorat ho, yahan message karein.\nNo problem. Message us here whenever you would like to book.");
+        return;
+      }
+      if (action === "FOLLOWUP_BOOK") {
+        setFollowUpStatus(db, fu.id, "accepted", now);
+        text = `I would like to book my ${fu.rule_name} (for ${fu.patient_name}).`;
+      }
+    }
+  } else if (ev.buttonPayload) {
     const [action, idStr] = ev.buttonPayload.split(":");
     const appt = getAppointment(db, Number(idStr));
     const mine = appt && appt.clinic_id === clinic.id && appt.wa_id === waId;

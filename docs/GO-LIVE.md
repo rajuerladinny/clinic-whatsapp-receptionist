@@ -155,6 +155,36 @@ approved in the clinic's language, or a staff phone that is not a test recipient
 **To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo
 mode, sends nothing, and the clinic's WhatsApp works as before for staff.
 
+## Backups (do this before the first real clinic)
+
+The app backs up its database every night at 3 AM India time (`BACKUP_HOUR`), keeping the last 7
+copies next to the database. Those copies are on the same disk, so they do not help if the disk
+is lost. Set up an off-site copy too:
+
+1. Create a bucket, for example in **Cloudflare R2** (R2 > Create bucket, e.g. `clinic-backups`).
+2. Create an API token for it with **Object Read & Write** on that bucket only (R2 > Manage API
+   tokens). Note the access key ID, secret, and the S3 endpoint
+   (`https://<account-id>.r2.cloudflarestorage.com`).
+3. Add a lifecycle rule on the bucket to delete objects after, say, 30 days.
+4. Make an encryption key: `openssl rand -hex 32`. **Save it in a password manager.** Uploaded
+   backups are encrypted with it and cannot be read without it.
+5. On Render, set `BACKUP_S3_URL=https://<account-id>.r2.cloudflarestorage.com/clinic-backups`,
+   `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` and `BACKUP_ENCRYPTION_KEY`.
+   (Amazon S3 works too: `BACKUP_S3_URL=https://<bucket>.s3.ap-south-1.amazonaws.com`,
+   `BACKUP_S3_REGION=ap-south-1`.)
+6. From Render's **Shell**, run `npm run backup`. It should print "Uploaded (encrypted) as ...",
+   and the file should appear in the bucket.
+7. Practise a restore once: download that file, then
+   `npm run restore-backup -- <file> ./data/restored.db` (with `BACKUP_ENCRYPTION_KEY` set). It
+   checks the copy and prints how many clinics and appointments it holds.
+
+`npm run preflight` shows whether off-site backups are set up and whether last night's backup worked.
+
+**If you ever need to restore:** stop the service, keep the current database file aside (rename
+it), move the restored file to `DATABASE_PATH` (`/var/data/receptionist.db` on Render), and start
+the service. Messages that arrived after the backup was taken are lost, so check the dashboard
+and call back recent patients.
+
 ## 7. What to measure in the two weeks
 
 These numbers are what will convince the doctor to keep paying:

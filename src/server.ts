@@ -3,6 +3,7 @@ import express from "express";
 import { config, isWhatsAppLive } from "./config.js";
 import { dashboardRouter, esc } from "./dashboard.js";
 import { clinicById } from "./db.js";
+import { lastBackupStatus } from "./backup.js";
 import { depositsOn, handlePaid } from "./deposits.js";
 import { type AppCtx, handleEvent } from "./handler.js";
 import { verifyRazorpaySignature } from "./razorpay.js";
@@ -24,7 +25,13 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
   const appSecret = opts.appSecret ?? config.whatsappAppSecret;
 
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, whatsapp: isWhatsAppLive() ? "live" : "demo" });
+    const b = lastBackupStatus();
+    res.json({
+      ok: true,
+      whatsapp: isWhatsAppLive() ? "live" : "demo",
+      // Only whether the last nightly backup worked and when; no file names or errors.
+      backup: b ? { ok: b.ok, at: new Date(b.at).toISOString() } : "none since start",
+    });
   });
 
   // Meta calls this once when you save the webhook URL in the app dashboard.

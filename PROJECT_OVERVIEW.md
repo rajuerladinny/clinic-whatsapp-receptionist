@@ -32,6 +32,8 @@ clinic-whatsapp-receptionist/
 ├── scripts/add-clinic.ts # Add or update a clinic from a JSON file
 ├── scripts/preflight.ts  # Go-live checks for one clinic (docs/GO-LIVE.md)
 ├── scripts/add-staff.ts  # Create a dashboard sign-in and print its one-time link
+├── scripts/backup.ts     # Take a backup now (npm run backup)
+├── scripts/restore-backup.ts # Turn a backup back into a checked database file
 ├── clinics/              # Clinic files (only the example is committed)
 ├── tests/                # Vitest suite with fake Claude and fake WhatsApp
 ├── docs/                 # WhatsApp template wording, screenshots
@@ -58,6 +60,8 @@ clinic-whatsapp-receptionist/
 | `src/db.ts` | SQLite schema and queries |
 | `src/clinic.ts` | Clinic file format |
 | `src/time.ts` | Clinic-local dates and times |
+| `src/backup.ts` | Nightly backups: consistent copy, check, compress, keep the newest; encrypt and upload; restore |
+| `src/s3.ts` | S3-compatible upload with AWS Signature Version 4 (no extra package) |
 | `src/deposits.ts` | Advance deposits: holding a slot, sending the link, paid notices, releasing unpaid holds, moving a deposit on reschedule |
 | `src/razorpay.ts` | Razorpay Payment Links client (swappable `PaymentGateway`) and webhook signature check |
 | `src/voice.ts` | Voice notes: Sarvam AI speech-to-text client (swappable `Transcriber`) |

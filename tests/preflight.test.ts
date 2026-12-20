@@ -13,6 +13,10 @@ const env: PreflightEnv = {
   whatsappApiBase: "https://graph.example/v24.0",
   anthropicApiKey: "key",
   sarvamApiKey: "sarvam-key",
+  backupS3Url: "https://account.r2.cloudflarestorage.com/clinic-backups",
+  backupS3AccessKeyId: "key-id",
+  backupS3SecretAccessKey: "secret",
+  backupEncryptionKey: "a".repeat(64),
   aiModel: "claude-haiku-5-5",
   demoMode: false,
 };

@@ -146,6 +146,7 @@ A clinic can ask for an advance to cut no-shows, paid into its **own Razorpay ac
 - **Verified webhooks.** Messages are accepted only with a valid Meta signature (`X-Hub-Signature-256`). In live mode the app refuses webhooks if the app secret is missing.
 - **Voice notes are checked, not trusted.** The receptionist knows a voice-note transcript can be wrong, repeats the name, day and time back before booking, and asks the patient to type when it makes no sense.
 - **Payments are verified.** A payment counts only when Razorpay's signed notice arrives (checked with the clinic's webhook secret); a link expires when the hold ends, so a released slot cannot be paid for by accident. Refunds are always the clinic's decision.
+- **Backups.** Every night a consistent copy of the database is taken while the app runs, checked, compressed and kept on the disk (last 7). With storage set up, it is also encrypted (AES-256-GCM) and uploaded, so patient data never leaves the server unencrypted. `/health` shows whether the last backup worked.
 - **Cost guard.** At most 30 AI replies and 10 voice notes per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
 - **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
 
@@ -164,6 +165,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Google review request after a visit
 - [x] Follow-up reminders ("your 6-month check-up is due")
 - [x] Advance deposit through the clinic's own Razorpay account, with slots held until paid
+- [x] Nightly backups: local copies, plus an encrypted off-site copy (Cloudflare R2 or Amazon S3)
 - [x] Voice notes understood in Hindi, Hinglish, English and 20 other Indian languages (Sarvam AI)
 - [ ] First run against the live Claude API and a Meta test number
 - [ ] Regional languages beyond Hindi
@@ -233,7 +235,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 104 tests: booking, conversation flow, deposits, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
+npm test            # 117 tests: booking, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, demo, go-live checks
 npm run typecheck
 ```
 
@@ -253,6 +255,9 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Used in dashboard links sent to staff |
 | `DATABASE_PATH` | `./data/receptionist.db` | SQLite file |
 | `DEMO_MODE` | `false` | Turns on `/demo/<clinic-id>` |
+| `BACKUP_HOUR`, `BACKUP_TIMEZONE`, `BACKUP_KEEP` | `3`, `Asia/Kolkata`, `7` | When the nightly backup runs, and how many local copies to keep |
+| `BACKUP_S3_URL`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_PREFIX` | empty (local only), `auto`, , , `receptionist` | Off-site backup storage (S3-compatible: Cloudflare R2, Amazon S3) |
+| `BACKUP_ENCRYPTION_KEY` | empty | 64 hex characters; required for off-site backups. Keep a copy safe: without it backups cannot be read |
 | `SARVAM_API_KEY` | empty (voice notes off) | Sarvam AI key for turning voice notes into text |
 | `SARVAM_STT_MODE` | `codemix` | Sarvam output style: `codemix` (English words in English), `transcribe`, `translit` (all in English letters) |
 | `VOICE_MAX_PER_PATIENT_PER_HOUR` | `10` | Cost guard for voice notes |
@@ -266,6 +271,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 | Claude Haiku 5.5 | about ₹0.03 to ₹0.05 per reply |
 | WhatsApp replies to patients (service) | first 1,000 a month per number free in India |
 | WhatsApp reminders (utility templates) | about ₹0.12 to ₹0.15 each, free when sent as buttons inside the 24-hour window |
+| Off-site backups (Cloudflare R2) | a nightly copy of a small database fits in R2's free allowance; see Cloudflare's R2 pricing |
 | Razorpay (advance deposits) | Razorpay's fee on each payment, paid by the clinic from its own account; see Razorpay's pricing |
 | Sarvam AI speech-to-text | billed by Sarvam for the audio sent; check sarvam.ai pricing before quoting clinics |
 | WhatsApp follow-up reminders | free inside the 24-hour window; otherwise one template message (Meta may price it as Marketing) |
@@ -274,7 +280,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; there are no automated backups yet. Deposit refunds are done by the clinic in Razorpay, not by the app. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Sign-in links and forgotten passwords go through the clinic owner; there is no self-service reset by SMS yet. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

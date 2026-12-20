@@ -8,6 +8,8 @@
     "add-clinic": "tsx scripts/add-clinic.ts",
     "add-staff": "tsx scripts/add-staff.ts",
     "preflight": "tsx scripts/preflight.ts",
+    "backup": "tsx scripts/backup.ts",
+    "restore-backup": "tsx scripts/restore-backup.ts",
     "test": "vitest run",
     "typecheck": "tsc"
   },

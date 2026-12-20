@@ -250,6 +250,14 @@ export function countBotRepliesSince(db: Db, clinicId: string, waId: string, sin
   ).n;
 }
 
+export function countPatientMessagesLike(db: Db, clinicId: string, waId: string, prefix: string, since: number): number {
+  return (
+    db
+      .prepare("SELECT COUNT(*) AS n FROM messages WHERE clinic_id = ? AND wa_id = ? AND sender = 'patient' AND created_at >= ? AND substr(body, 1, ?) = ?")
+      .get(clinicId, waId, since, prefix.length, prefix) as { n: number }
+  ).n;
+}
+
 export interface ChatSummary {
   wa_id: string;
   name: string | null;

@@ -12,6 +12,7 @@ const env: PreflightEnv = {
   whatsappVerifyToken: "a-long-random-word",
   whatsappApiBase: "https://graph.example/v24.0",
   anthropicApiKey: "key",
+  sarvamApiKey: "sarvam-key",
   aiModel: "claude-haiku-5-5",
   demoMode: false,
 };

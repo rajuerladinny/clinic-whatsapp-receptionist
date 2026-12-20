@@ -13,6 +13,8 @@ export interface PreflightEnv {
   whatsappVerifyToken: string;
   whatsappApiBase: string;
   anthropicApiKey: string;
+  /** Sarvam AI key for voice notes; optional. */
+  sarvamApiKey?: string;
   aiModel: string;
   demoMode: boolean;
 }
@@ -48,6 +50,9 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
     add("fail", "WHATSAPP_VERIFY_TOKEN", "still the default; set a long random word and type the same in Meta's webhook settings.");
   } else add("ok", "WHATSAPP_VERIFY_TOKEN", "set");
   add(env.anthropicApiKey ? "ok" : "warn", "ANTHROPIC_API_KEY", env.anthropicApiKey ? "set" : "not set here; fine only if the server signs in to Claude another way.");
+  if (!clinic.voiceNotes) add("ok", "Voice notes", "turned off for this clinic (voiceNotes: false); patients are asked to type.");
+  else if (env.sarvamApiKey) add("ok", "Voice notes", "SARVAM_API_KEY set; voice notes up to about 30 seconds are turned into text.");
+  else add("warn", "Voice notes", "SARVAM_API_KEY not set, so voice notes get a \"please type\" reply and a staff alert.");
   if (env.demoMode) add("warn", "DEMO_MODE", "on: /demo/<clinic> is public. Fine for sales visits; turn it off once a real clinic is live.");
 
   if (clinic.staffPhones.length === 0) add("fail", "Staff phones", "none: nobody would get hand-over alerts or the nightly summary.");

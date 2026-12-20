@@ -3,17 +3,20 @@ import { type MessagesClient, FALLBACK_REPLY_HI, runReceptionist } from "./ai.js
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
-  type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, getAppointment,
+  type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, countPatientMessagesLike, getAppointment,
   getFollowUp, getOrCreatePatient, getPatient, markSeen, recentMessages, setAppointmentStatus, setFollowUpStatus,
   setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
+import { type Transcriber, VOICE_PREFIX } from "./voice.js";
 import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
 
 export interface AppCtx {
   db: Db;
   sender: WhatsAppSender;
   ai: MessagesClient;
+  /** Speech-to-text for voice notes; absent means voice notes are not understood. */
+  transcriber?: Transcriber;
   now?: () => number;
   log?: (msg: string, err?: unknown) => void;
 }
@@ -114,11 +117,25 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
     }
   }
 
+  // Voice notes: turn them into text and carry on as if the patient had typed it.
+  let voiceFailed = false;
+  if (!text && ev.type === "audio" && ev.mediaId) {
+    const heard = await transcribeVoiceNote(ctx, clinic, waId, ev.mediaId, ev.mimeType ?? "audio/ogg", now);
+    if (heard) text = VOICE_PREFIX + heard;
+    else voiceFailed = !!ctx.transcriber && clinic.voiceNotes;
+  }
+
   if (!text) {
     const label = MEDIA_LABEL[ev.type];
     if (!label) return; // stickers, reactions and other events need no reply
     addMessage(db, clinic.id, waId, "patient", `[${label}]`, now);
     if (patient.paused_until > now) return;
+    if (voiceFailed) {
+      await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", "Patient sent a voice note that could not be turned into text. Please listen to it and call back.");
+      await reply(ctx, clinic, waId,
+        "Maaf kijiye, yeh voice note samajh nahi aaya. 🙏 Kripya chhota voice note bhejein ya type karein, ya clinic team aapko jaldi call karegi.\n(Sorry, I could not understand that voice note. Please send a shorter one or type, or the clinic team will call you.)");
+      return;
+    }
     await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", `Patient sent a ${label}. Please check and call back.`);
     await reply(ctx, clinic, waId,
       `Abhi main ${label} nahi dekh/sun sakti. 🙏 Kripya apna sawaal type karein, ya clinic team aapko jaldi call karegi.\n(I can't open ${label}s yet. Please type your question, or the clinic team will call you.)`);
@@ -147,6 +164,29 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   for (const h of result.handovers) {
     await raiseHandover(ctx, clinic, waId, patient.name, h.kind, h.reason);
     if (PAUSE_KINDS.has(h.kind)) setPausedUntil(db, clinic.id, waId, now + clinic.botPauseHours * HOUR);
+  }
+}
+
+/**
+ * Downloads a voice note and returns what the patient said, or undefined when voice notes are off
+ * for this clinic, the per-patient hourly limit is reached, or download or transcription fails
+ * (Sarvam's quick API takes recordings of about 30 seconds; longer ones fail).
+ */
+async function transcribeVoiceNote(
+  ctx: AppCtx, clinic: ClinicProfile, waId: string, mediaId: string, mimeType: string, now: number,
+): Promise<string | undefined> {
+  if (!ctx.transcriber || !clinic.voiceNotes || !ctx.sender.downloadMedia) return undefined;
+  if (countPatientMessagesLike(ctx.db, clinic.id, waId, VOICE_PREFIX, now - HOUR) >= config.voiceMaxPerPatientPerHour) {
+    ctx.log?.(`Voice note limit reached for ${clinic.id}:${waId}`);
+    return undefined;
+  }
+  try {
+    const media = await ctx.sender.downloadMedia(clinic, mediaId);
+    const { text } = await ctx.transcriber.transcribe(media.data, media.mimeType || mimeType);
+    return text ? text.slice(0, 2000) : undefined;
+  } catch (err) {
+    ctx.log?.(`Voice note could not be transcribed for ${clinic.id}:${waId}`, err);
+    return undefined;
   }
 }
 

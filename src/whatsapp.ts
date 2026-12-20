@@ -12,7 +12,12 @@ export interface WhatsAppSender {
   sendTemplate(
     clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[],
   ): Promise<void>;
+  /** Downloads a patient's media (e.g. a voice note) by its WhatsApp media id. */
+  downloadMedia?(clinic: ClinicProfile, mediaId: string): Promise<{ data: Buffer; mimeType: string }>;
 }
+
+// Voice notes of a minute or two are well under this; anything bigger is not a voice note.
+const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
 
 // Meta rejects template parameters with new lines, tabs or more than 4 spaces in a row.
 export function cleanParam(s: string): string {
@@ -54,6 +59,21 @@ export class CloudApiSender implements WhatsAppSender {
     });
   }
 
+  async downloadMedia(clinic: ClinicProfile, mediaId: string) {
+    const token = clinic.accessToken || config.whatsappToken;
+    const auth = { Authorization: `Bearer ${token}` };
+    // Step 1: the media id gives a short-lived download URL. Step 2: fetch it with the same token.
+    const metaRes = await fetch(`${config.whatsappApiBase}/${encodeURIComponent(mediaId)}`, { headers: auth });
+    const meta: any = await metaRes.json().catch(() => ({}));
+    if (!metaRes.ok || !meta?.url) throw new Error(`WhatsApp media lookup failed (${metaRes.status})`);
+    if (Number(meta.file_size) > MAX_MEDIA_BYTES) throw new Error(`Media too large (${meta.file_size} bytes)`);
+    const fileRes = await fetch(String(meta.url), { headers: auth });
+    if (!fileRes.ok) throw new Error(`WhatsApp media download failed (${fileRes.status})`);
+    const data = Buffer.from(await fileRes.arrayBuffer());
+    if (data.length > MAX_MEDIA_BYTES) throw new Error(`Media too large (${data.length} bytes)`);
+    return { data, mimeType: String(meta.mime_type ?? fileRes.headers.get("content-type") ?? "audio/ogg") };
+  }
+
   private async post(clinic: ClinicProfile, message: Record<string, unknown>) {
     const token = clinic.accessToken || config.whatsappToken;
     const res = await fetch(`${config.whatsappApiBase}/${clinic.phoneNumberId}/messages`, {
@@ -80,6 +100,14 @@ export interface OutboxItem {
 /** Demo and test sender: keeps messages in memory instead of sending them. */
 export class OutboxSender implements WhatsAppSender {
   items: OutboxItem[] = [];
+  /** Media the tests make "downloadable", by media id. */
+  media = new Map<string, { data: Buffer; mimeType: string }>();
+
+  async downloadMedia(_clinic: ClinicProfile, mediaId: string) {
+    const m = this.media.get(mediaId);
+    if (!m) throw new Error(`No media ${mediaId} in the demo outbox`);
+    return m;
+  }
 
   async sendText(clinic: ClinicProfile, to: string, text: string) {
     this.push({ clinicId: clinic.id, to, kind: "text", text, at: Date.now() });
@@ -119,6 +147,9 @@ export type InboundEvent =
       type: string;
       text?: string;
       buttonPayload?: string;
+      /** For voice notes and other media: WhatsApp media id and type. */
+      mediaId?: string;
+      mimeType?: string;
     }
   | { kind: "echo"; phoneNumberId: string; to: string; id: string; timestamp: number; text: string }
   /** WhatsApp could not deliver one of our messages (e.g. template not approved, number not on WhatsApp). */
@@ -148,6 +179,10 @@ export function parseWebhook(body: any): InboundEvent[] {
             type: String(m.type),
           };
           if (m.type === "text") ev.text = String(m.text?.body ?? "");
+          if (m.type === "audio" && m.audio?.id) {
+            ev.mediaId = String(m.audio.id);
+            ev.mimeType = String(m.audio.mime_type ?? "audio/ogg");
+          }
           if (m.type === "button") {
             ev.buttonPayload = m.button?.payload ? String(m.button.payload) : undefined;
             ev.text = String(m.button?.text ?? "");

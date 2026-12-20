@@ -30,6 +30,20 @@ export const config = {
   // Cost guard: maximum voice notes transcribed per patient per hour.
   voiceMaxPerPatientPerHour: Number(env("VOICE_MAX_PER_PATIENT_PER_HOUR", "10")),
 
+  // Nightly backups (see docs/GO-LIVE.md). Local copies go next to the database by default.
+  backupDir: env("BACKUP_DIR"),
+  backupKeep: Number(env("BACKUP_KEEP", "7")),
+  backupHour: Number(env("BACKUP_HOUR", "3")),
+  backupTimezone: env("BACKUP_TIMEZONE", "Asia/Kolkata"),
+  // Off-site copy in S3-compatible storage (Cloudflare R2, Amazon S3, ...). URL includes the bucket.
+  backupS3Url: env("BACKUP_S3_URL"),
+  backupS3Region: env("BACKUP_S3_REGION", "auto"),
+  backupS3AccessKeyId: env("BACKUP_S3_ACCESS_KEY_ID"),
+  backupS3SecretAccessKey: env("BACKUP_S3_SECRET_ACCESS_KEY"),
+  backupS3Prefix: env("BACKUP_S3_PREFIX", "receptionist"),
+  // 64 hex characters (openssl rand -hex 32). Keep a copy somewhere safe: without it, uploaded backups cannot be read.
+  backupEncryptionKey: env("BACKUP_ENCRYPTION_KEY"),
+
   // Demo chat page at /demo/<clinicId> for showing doctors how it works.
   demoMode: env("DEMO_MODE", "false") === "true",
 };

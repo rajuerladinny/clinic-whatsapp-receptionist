@@ -15,6 +15,11 @@ export interface PreflightEnv {
   whatsappVerifyToken: string;
   whatsappApiBase: string;
   anthropicApiKey: string;
+  /** Backup settings; optional (see src/config.ts). */
+  backupS3Url?: string;
+  backupS3AccessKeyId?: string;
+  backupS3SecretAccessKey?: string;
+  backupEncryptionKey?: string;
   /** Sarvam AI key for voice notes; optional. */
   sarvamApiKey?: string;
   aiModel: string;
@@ -52,6 +57,13 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
     add("fail", "WHATSAPP_VERIFY_TOKEN", "still the default; set a long random word and type the same in Meta's webhook settings.");
   } else add("ok", "WHATSAPP_VERIFY_TOKEN", "set");
   add(env.anthropicApiKey ? "ok" : "warn", "ANTHROPIC_API_KEY", env.anthropicApiKey ? "set" : "not set here; fine only if the server signs in to Claude another way.");
+  if (!env.backupS3Url) {
+    add("warn", "Backups", "local copies only (same disk as the database). Set BACKUP_S3_URL and the other BACKUP_ settings for an off-site copy (docs/GO-LIVE.md).");
+  } else if (!env.backupEncryptionKey || !/^[0-9a-f]{64}$/i.test(env.backupEncryptionKey)) {
+    add("fail", "Backups", "BACKUP_ENCRYPTION_KEY must be 64 hex characters (openssl rand -hex 32); without it nothing is uploaded.");
+  } else if (!env.backupS3AccessKeyId || !env.backupS3SecretAccessKey) {
+    add("fail", "Backups", "BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY are needed for the off-site copy.");
+  } else add("ok", "Backups", `nightly, encrypted, to ${new URL(env.backupS3Url).host}`);
   if (!clinic.voiceNotes) add("ok", "Voice notes", "turned off for this clinic (voiceNotes: false); patients are asked to type.");
   else if (env.sarvamApiKey) add("ok", "Voice notes", "SARVAM_API_KEY set; voice notes up to about 30 seconds are turned into text.");
   else add("warn", "Voice notes", "SARVAM_API_KEY not set, so voice notes get a \"please type\" reply and a staff alert.");
@@ -157,6 +169,14 @@ export async function checkServer(deps: PreflightDeps, env: PreflightEnv): Promi
     out.push(health?.whatsapp === "live"
       ? { level: "ok", name: "Server /health", detail: "running, WhatsApp live" }
       : { level: "fail", name: "Server /health", detail: "running but in demo mode: set WHATSAPP_TOKEN on the server and restart it." });
+    const b = health?.backup;
+    if (b && typeof b === "object") {
+      out.push(b.ok
+        ? { level: "ok", name: "Last backup", detail: `worked at ${b.at}` }
+        : { level: "fail", name: "Last backup", detail: `failed at ${b.at}; see the server log ("Backup failed") and docs/GO-LIVE.md.` });
+    } else if (b) {
+      out.push({ level: "ok", name: "Last backup", detail: "none since the server started; the first runs after BACKUP_HOUR." });
+    }
   } catch (err) {
     out.push({ level: "fail", name: "Server /health", detail: `not reachable: ${(err as Error).message}` });
     return out;

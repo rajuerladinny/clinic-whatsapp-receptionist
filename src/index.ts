@@ -4,6 +4,7 @@ import { allClinics, openDb } from "./db.js";
 import type { AppCtx } from "./handler.js";
 import { startScheduler } from "./scheduler.js";
 import { createServer } from "./server.js";
+import { backupConfigFrom, backupConfigProblems, runBackupIfDue } from "./backup.js";
 import { RazorpayGateway } from "./razorpay.js";
 import { SarvamTranscriber } from "./voice.js";
 import { CloudApiSender, OutboxSender } from "./whatsapp.js";
@@ -28,3 +29,23 @@ createServer(ctx).listen(config.port, () => {
   if (config.demoMode) console.log(`Demo chat: ${config.publicBaseUrl}/demo/<clinic-id>`);
 });
 startScheduler(ctx);
+
+// Nightly backup, checked every few minutes; runs once a day after BACKUP_HOUR.
+if (config.databasePath !== ":memory:") {
+  const backup = backupConfigFrom(config);
+  const problems = backupConfigProblems(backup);
+  if (problems.length) console.error(`Backups are not set up correctly: ${problems.join(" ")}`);
+  console.log(`Backups: nightly after ${config.backupHour}:00 (${config.backupTimezone}) to ${backup.dir}${backup.s3 ? " and off-site storage" : " only (no off-site copy)"}`);
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await runBackupIfDue(db, backup, { hour: config.backupHour, timezone: config.backupTimezone, log: ctx.log });
+    } finally {
+      busy = false;
+    }
+  };
+  setTimeout(tick, 30_000);
+  setInterval(tick, 5 * 60 * 1000);
+}

@@ -2,7 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { ClinicProfile } from "./clinic.js";
 import { availableSlots, bookAppointment, cancelForPatient } from "./booking.js";
 import { config } from "./config.js";
-import { type Appointment, type Db, type MessageRow, upcomingForPatient } from "./db.js";
+import { type Appointment, type Db, type MessageRow, setPatientLanguage, upcomingForPatient } from "./db.js";
+import { LANGUAGES, isLang, languageFor, messages as fixedMessages } from "./i18n.js";
 import { depositNoteForCancel, depositsOn, planDeposit } from "./deposits.js";
 import { doctorLabel, doctorsOf, multiDoctor } from "./doctors.js";
 import { addDays, friendly, localParts } from "./time.js";
@@ -21,8 +22,8 @@ export interface ReceptionistResult {
   cancelled: number[];
 }
 
-export const FALLBACK_REPLY_HI =
-  "Dhanyavaad! Doctor ki team aapko jaldi call karegi. / Thank you, the clinic team will call you shortly.";
+/** Said when the AI can't answer, in the clinic's first language (see messages().fallback for others). */
+export const FALLBACK_REPLY_HI = fixedMessages("hi").fallback;
 
 const MAX_TOOL_ROUNDS = 6;
 
@@ -91,9 +92,27 @@ const BASE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Saves the patient's language, so automatic messages (reminders...) use it too. */
+function languageTool(clinic: ClinicProfile): Anthropic.Tool {
+  return {
+    name: "set_language",
+    description:
+      "Save the patient's language when they write in, or ask for, a language other than the patient's language given above " +
+      "(also for Telugu, Tamil etc. typed in English letters). Reminders and other automatic messages then use it.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { language: { type: "string", enum: clinic.languages, description: "Language code" } },
+      required: ["language"],
+      additionalProperties: false,
+    },
+  };
+}
+
 /** The tools for this clinic. With several doctors, slots and bookings also take a doctor_id. */
 export function toolsFor(clinic: ClinicProfile): Anthropic.Tool[] {
-  if (!multiDoctor(clinic)) return BASE_TOOLS;
+  const extra = clinic.languages.length > 1 ? [languageTool(clinic)] : [];
+  if (!multiDoctor(clinic)) return [...BASE_TOOLS, ...extra];
   const doctorId = {
     type: "string",
     enum: clinic.doctors.map((d) => d.id),
@@ -111,11 +130,12 @@ export function toolsFor(clinic: ClinicProfile): Anthropic.Tool[] {
         required: ["doctor_id", ...schema.required],
       },
     } as Anthropic.Tool;
-  });
+  }).concat(extra);
 }
 
 export function buildSystemPrompt(clinic: ClinicProfile): string {
   const multi = multiDoctor(clinic);
+  const langNames = clinic.languages.map((l) => LANGUAGES[l]).join(", ");
   const details = {
     clinic: clinic.name,
     ...(multi ? {
@@ -144,11 +164,12 @@ export function buildSystemPrompt(clinic: ClinicProfile): string {
   return `You are the WhatsApp receptionist for ${clinic.name}. You reply to patients on behalf of the clinic.
 
 How to write:
-- Reply in the same language and script the patient uses: Hindi (Devanagari), Hinglish (Hindi in English letters) or English. If unsure, use simple Hinglish.
+- The clinic replies in: ${langNames}. Reply in the language and script the patient uses when it is one of these: if they write Telugu in Telugu script, reply in Telugu script; if they write Hindi or Telugu in English letters (Hinglish, "Tenglish"), reply the same way. If the patient uses another language, reply in ${LANGUAGES[clinic.languages[0]]}${clinic.languages[0] === "hi" ? " (simple Hinglish)" : ""}, and English if they seem not to follow.${clinic.languages.length > 1 ? `
+- When the patient's language changes, or is not saved yet and they clearly write in one of the clinic's languages, call set_language once.` : ""}
 - Be warm, polite and brief, like a good front-desk receptionist. 1 to 4 short lines. WhatsApp formatting only (*bold* is fine), no markdown headings or tables.
-- Use "aap", never "tum".
+- Use the respectful form: "aap" (never "tum") in Hindi, "meeru" in Telugu, "neenga" in Tamil, "neevu" in Kannada, and the like.
 - If a booking result has a "deposit", follow its note exactly. Never promise a refund; refunds are decided by the clinic team.
-- Messages starting "[Voice note]" are automatic transcripts of the patient's voice note and can contain mistakes. Reply in the language spoken; for Hindi use Hinglish (English letters) unless the patient writes in Devanagari. Before booking, repeat the name, day and time back. If the transcript makes no sense, politely ask the patient to type it.
+- Messages starting "[Voice note]" are automatic transcripts of the patient's voice note and can contain mistakes. Reply in the language spoken (if the clinic uses it), in the script the transcript is written in; for Hindi use Hinglish (English letters) unless the patient writes in Devanagari. Before booking, repeat the name, day and time back. If the transcript makes no sense, politely ask the patient to type it.
 
 What you do:
 - Answer questions about timings, fees, address, services and the doctor, using ONLY the clinic details below.
@@ -189,6 +210,8 @@ export async function runReceptionist(opts: {
   waId: string;
   history: MessageRow[];
   now?: number;
+  /** The patient's saved language code, if known. */
+  language?: string;
 }): Promise<ReceptionistResult> {
   const { client, db, clinic, waId } = opts;
   const now = opts.now ?? Date.now();
@@ -199,7 +222,9 @@ export async function runReceptionist(opts: {
   }
 
   const local = localParts(now, clinic.timezone);
-  const nowNote = `Today is ${friendly(local.date, local.time).split(",")[0]} ${local.date}, time now ${local.time} (${clinic.timezone}). Tomorrow is ${addDays(local.date, 1)}.`;
+  const known = isLang(opts.language) ? `${LANGUAGES[opts.language]} (${opts.language})` : "not saved yet";
+  const nowNote = `Today is ${friendly(local.date, local.time).split(",")[0]} ${local.date}, time now ${local.time} (${clinic.timezone}). Tomorrow is ${addDays(local.date, 1)}. Patient's language: ${known}.`;
+  const fallback = fixedMessages(languageFor(clinic.languages, opts.language)).fallback;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await client.messages.create({
@@ -216,7 +241,7 @@ export async function runReceptionist(opts: {
 
     if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
       result.handovers.push({ kind: "unanswered", reason: `AI could not answer (${response.stop_reason})` });
-      result.reply = FALLBACK_REPLY_HI;
+      result.reply = fallback;
       return result;
     }
 
@@ -228,7 +253,7 @@ export async function runReceptionist(opts: {
     const toolUses = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
 
     if (response.stop_reason !== "tool_use" || toolUses.length === 0) {
-      result.reply = text || (result.handovers.length ? FALLBACK_REPLY_HI : "");
+      result.reply = text || (result.handovers.length ? fallback : "");
       return result;
     }
 
@@ -245,7 +270,7 @@ export async function runReceptionist(opts: {
   }
 
   result.handovers.push({ kind: "unanswered", reason: "AI took too many steps" });
-  result.reply = FALLBACK_REPLY_HI;
+  result.reply = fallback;
   return result;
 }
 
@@ -288,6 +313,12 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
       const r = cancelForPatient(db, clinic.id, waId, id);
       if (r.ok) result.cancelled.push(id);
       return r.ok && note ? { ...r, deposit: note } : r;
+    }
+    case "set_language": {
+      const language = String(input.language ?? "");
+      if (!clinic.languages.includes(language as never)) return { ok: false, error: `Use one of: ${clinic.languages.join(", ")}` };
+      setPatientLanguage(db, clinic.id, waId, language);
+      return { ok: true };
     }
     case "handover_to_staff":
       result.handovers.push({ kind: String(input.kind ?? "other"), reason: String(input.reason ?? "").slice(0, 300) });

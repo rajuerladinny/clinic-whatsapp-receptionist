@@ -1,11 +1,12 @@
 import { clinicUsesLogins } from "./auth.js";
-import { type MessagesClient, FALLBACK_REPLY_HI, runReceptionist } from "./ai.js";
+import { type MessagesClient, runReceptionist } from "./ai.js";
+import { type Lang, fromLocale, languageFor, messages, scriptLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
   type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, countPatientMessagesLike, getAppointment,
   getFollowUp, getOrCreatePatient, getPatient, markSeen, recentMessages, setAppointmentStatus, setFollowUpStatus,
-  setPausedUntil, touchInbound,
+  setPatientLanguage, setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
 import { afterCancel, sendDepositLinks } from "./deposits.js";
@@ -86,6 +87,13 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   const waId = ev.from;
   const patient = getOrCreatePatient(db, clinic.id, waId, ev.name);
   touchInbound(db, clinic.id, waId, now);
+  // A message in an Indian script tells us the patient's language; English letters don't.
+  const typed = ev.text ? scriptLanguage(ev.text, clinic.languages, patient.language) : undefined;
+  if (typed && typed !== patient.language) {
+    setPatientLanguage(db, clinic.id, waId, typed);
+    patient.language = typed;
+  }
+  const lang = (): Lang => languageFor(clinic.languages, patient.language);
 
   // Buttons from reminders ("CONFIRM:<id>", "RESCHEDULE:<id>", appointment ids) and from
   // follow-up reminders ("FOLLOWUP_BOOK:<id>", "FOLLOWUP_NO:<id>", follow-up ids).
@@ -98,7 +106,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
         setFollowUpStatus(db, fu.id, "declined", now);
         addMessage(db, clinic.id, waId, "patient", "[Not now: follow-up]", now);
         if (patient.paused_until > now) return;
-        await reply(ctx, clinic, waId, "Theek hai 🙏 Jab bhi zaroorat ho, yahan message karein.\nNo problem. Message us here whenever you would like to book.");
+        await reply(ctx, clinic, waId, messages(lang()).followUpNo);
         return;
       }
       if (action === "FOLLOWUP_BOOK") {
@@ -113,7 +121,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
     if (action === "CONFIRM" && mine && (appt.status === "booked" || appt.status === "confirmed")) {
       setAppointmentStatus(db, appt.id, "confirmed");
       addMessage(db, clinic.id, waId, "patient", `[Confirmed appointment #${appt.id}]`, now);
-      await reply(ctx, clinic, waId, `Dhanyavaad! ✅ Aapka appointment confirm hai: *${friendly(appt.date, appt.time)}*. / Your appointment is confirmed. See you!`);
+      await reply(ctx, clinic, waId, messages(lang()).confirmed(friendly(appt.date, appt.time)));
       return;
     }
     if (action === "RESCHEDULE" && mine) {
@@ -125,7 +133,14 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   let voiceFailed = false;
   if (!text && ev.type === "audio" && ev.mediaId) {
     const heard = await transcribeVoiceNote(ctx, clinic, waId, ev.mediaId, ev.mimeType ?? "audio/ogg", now);
-    if (heard) text = VOICE_PREFIX + heard;
+    if (heard) {
+      text = VOICE_PREFIX + heard.text;
+      const spoken = fromLocale(heard.language) ?? scriptLanguage(heard.text, clinic.languages, patient.language);
+      if (spoken && spoken !== patient.language) {
+        setPatientLanguage(db, clinic.id, waId, spoken);
+        patient.language = spoken;
+      }
+    }
     else voiceFailed = !!ctx.transcriber && clinic.voiceNotes;
   }
 
@@ -136,13 +151,11 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
     if (patient.paused_until > now) return;
     if (voiceFailed) {
       await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", "Patient sent a voice note that could not be turned into text. Please listen to it and call back.");
-      await reply(ctx, clinic, waId,
-        "Maaf kijiye, yeh voice note samajh nahi aaya. 🙏 Kripya chhota voice note bhejein ya type karein, ya clinic team aapko jaldi call karegi.\n(Sorry, I could not understand that voice note. Please send a shorter one or type, or the clinic team will call you.)");
+      await reply(ctx, clinic, waId, messages(lang()).voiceFailed);
       return;
     }
     await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", `Patient sent a ${label}. Please check and call back.`);
-    await reply(ctx, clinic, waId,
-      `Abhi main ${label} nahi dekh/sun sakti. 🙏 Kripya apna sawaal type karein, ya clinic team aapko jaldi call karegi.\n(I can't open ${label}s yet. Please type your question, or the clinic team will call you.)`);
+    await reply(ctx, clinic, waId, messages(lang()).media(label));
     return;
   }
 
@@ -157,11 +170,11 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   let result;
   try {
     result = await runReceptionist({
-      client: ctx.ai, db, clinic, waId, history: recentMessages(db, clinic.id, waId, 20), now,
+      client: ctx.ai, db, clinic, waId, history: recentMessages(db, clinic.id, waId, 20), now, language: patient.language,
     });
   } catch (err) {
     ctx.log?.("AI error", err);
-    result = { reply: FALLBACK_REPLY_HI, handovers: [{ kind: "unanswered", reason: "AI service error" }], booked: [], cancelled: [] };
+    result = { reply: messages(lang()).fallback, handovers: [{ kind: "unanswered", reason: "AI service error" }], booked: [], cancelled: [] };
   }
 
   if (result.reply) await reply(ctx, clinic, waId, result.reply);
@@ -182,7 +195,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
  */
 async function transcribeVoiceNote(
   ctx: AppCtx, clinic: ClinicProfile, waId: string, mediaId: string, mimeType: string, now: number,
-): Promise<string | undefined> {
+): Promise<{ text: string; language?: string } | undefined> {
   if (!ctx.transcriber || !clinic.voiceNotes || !ctx.sender.downloadMedia) return undefined;
   if (countPatientMessagesLike(ctx.db, clinic.id, waId, VOICE_PREFIX, now - HOUR) >= config.voiceMaxPerPatientPerHour) {
     ctx.log?.(`Voice note limit reached for ${clinic.id}:${waId}`);
@@ -190,8 +203,8 @@ async function transcribeVoiceNote(
   }
   try {
     const media = await ctx.sender.downloadMedia(clinic, mediaId);
-    const { text } = await ctx.transcriber.transcribe(media.data, media.mimeType || mimeType);
-    return text ? text.slice(0, 2000) : undefined;
+    const { text, language } = await ctx.transcriber.transcribe(media.data, media.mimeType || mimeType);
+    return text ? { text: text.slice(0, 2000), language } : undefined;
   } catch (err) {
     ctx.log?.(`Voice note could not be transcribed for ${clinic.id}:${waId}`, err);
     return undefined;

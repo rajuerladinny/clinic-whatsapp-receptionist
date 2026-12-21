@@ -10,7 +10,7 @@ export interface WhatsAppSender {
   sendButtons(clinic: ClinicProfile, to: string, text: string, buttons: Button[]): Promise<void>;
   /** Approved template; needed when the 24-hour customer service window is closed. */
   sendTemplate(
-    clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[],
+    clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[], language?: string,
   ): Promise<void>;
   /** One-time code through an approved Authentication template (the code also fills its copy-code button). */
   sendAuthCode(clinic: ClinicProfile, to: string, name: string, code: string): Promise<void>;
@@ -46,7 +46,7 @@ export class CloudApiSender implements WhatsAppSender {
     });
   }
 
-  async sendTemplate(clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads: string[] = []) {
+  async sendTemplate(clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads: string[] = [], language?: string) {
     const components: unknown[] = [];
     if (bodyParams.length) {
       components.push({ type: "body", parameters: bodyParams.map((t) => ({ type: "text", text: cleanParam(t) })) });
@@ -57,7 +57,7 @@ export class CloudApiSender implements WhatsAppSender {
     await this.post(clinic, {
       to,
       type: "template",
-      template: { name, language: { code: clinic.templates.language }, components },
+      template: { name, language: { code: language ?? clinic.templates.language }, components },
     });
   }
 
@@ -110,7 +110,7 @@ export interface OutboxItem {
   kind: "text" | "buttons" | "template";
   text: string;
   buttons?: Button[];
-  template?: { name: string; params: string[]; payloads: string[] };
+  template?: { name: string; params: string[]; payloads: string[]; language?: string };
   at: number;
 }
 
@@ -132,10 +132,10 @@ export class OutboxSender implements WhatsAppSender {
   async sendButtons(clinic: ClinicProfile, to: string, text: string, buttons: Button[]) {
     this.push({ clinicId: clinic.id, to, kind: "buttons", text, buttons, at: Date.now() });
   }
-  async sendTemplate(clinic: ClinicProfile, to: string, name: string, params: string[], payloads: string[] = []) {
+  async sendTemplate(clinic: ClinicProfile, to: string, name: string, params: string[], payloads: string[] = [], language?: string) {
     this.push({
-      clinicId: clinic.id, to, kind: "template", text: `[template ${name}] ${params.join(" | ")}`,
-      template: { name, params, payloads }, at: Date.now(),
+      clinicId: clinic.id, to, kind: "template", text: `[template ${name}${language ? ` ${language}` : ""}] ${params.join(" | ")}`,
+      template: { name, params, payloads, language: language ?? clinic.templates.language }, at: Date.now(),
     });
   }
   async sendAuthCode(clinic: ClinicProfile, to: string, name: string, code: string) {

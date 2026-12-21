@@ -4,6 +4,7 @@
 import type { ClinicProfile } from "./clinic.js";
 import { depositsOn } from "./deposits.js";
 import { doctorsOf, multiDoctor } from "./doctors.js";
+import { LANGUAGES } from "./i18n.js";
 import { RazorpayGateway } from "./razorpay.js";
 
 export type Level = "ok" | "warn" | "fail";
@@ -34,13 +35,18 @@ export interface PreflightDeps {
 }
 
 /** Template name -> the number of {{n}} values and quick-reply buttons the app sends. */
-export function expectedTemplates(clinic: ClinicProfile): { name: string; params: number; quickReplies: number; otp?: boolean }[] {
-  return [
+export function expectedTemplates(clinic: ClinicProfile): { name: string; params: number; quickReplies: number; otp?: boolean; language?: string }[] {
+  // Patient templates are also checked in each extra language the clinic lists.
+  const patient = [
     { name: clinic.templates.reminder, params: 3, quickReplies: 2 },
-    { name: clinic.templates.staffAlert, params: 3, quickReplies: 0 },
-    { name: clinic.templates.dailySummary, params: 8, quickReplies: 0 },
     ...(clinic.reviews.link ? [{ name: clinic.templates.reviewRequest, params: 3, quickReplies: 0 }] : []),
     ...(clinic.followUps.rules.length ? [{ name: clinic.templates.followUp, params: 3, quickReplies: 2 }] : []),
+  ];
+  return [
+    ...patient,
+    { name: clinic.templates.staffAlert, params: 3, quickReplies: 0 },
+    { name: clinic.templates.dailySummary, params: 8, quickReplies: 0 },
+    ...clinic.templates.languages.flatMap((language) => patient.map((t) => ({ ...t, language }))),
     // Optional: without it staff can't reset a forgotten password themselves (the owner still can).
     { name: clinic.templates.loginCode, params: 1, quickReplies: 0, otp: true },
   ];
@@ -76,6 +82,18 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   else add("ok", "Staff phones", clinic.staffPhones.map((p) => `+${p}`).join(", "));
   const openDays = Object.values(clinic.hours).filter((d) => d.length > 0).length;
   add(openDays ? "ok" : "fail", "Opening hours", openDays ? `${openDays} day(s) a week` : "no open days: nothing can be booked.");
+  {
+    const names = clinic.languages.map((l) => LANGUAGES[l]).join(", ");
+    const templateLangs = [clinic.templates.language, ...clinic.templates.languages].map((t) => t.split("_")[0]);
+    const noTemplate = clinic.languages.filter((l) => !templateLangs.includes(l) && l !== "en" && l !== "hi");
+    const translated = clinic.languages.filter((l) => l !== "en" && l !== "hi");
+    if (noTemplate.length) {
+      add("warn", "Languages", `replies in ${names}. No approved templates in ${noTemplate.map((l) => LANGUAGES[l]).join(", ")}, so reminders sent after the 24-hour window go out in ${clinic.templates.language}. Add them to templates.languages once Meta approves them.`);
+    } else add("ok", "Languages", `replies in ${names}`);
+    if (translated.length) {
+      add("warn", "Translations", `have a native speaker read the ${translated.map((l) => LANGUAGES[l]).join(", ")} messages in src/i18n.ts once (docs/GO-LIVE.md); they were written for this app.`);
+    }
+  }
   if (multiDoctor(clinic)) {
     const ds = doctorsOf(clinic);
     const closed = ds.filter((d) => !Object.values(d.hours).some((r) => r.length > 0));
@@ -155,8 +173,9 @@ export async function checkWhatsApp(deps: PreflightDeps, env: PreflightEnv, clin
     return out;
   }
   for (const want of expectedTemplates(clinic)) {
-    const name = `Template ${want.name} (${clinic.templates.language})`;
-    const t = templates.find((x) => x.name === want.name && x.language === clinic.templates.language);
+    const language = want.language ?? clinic.templates.language;
+    const name = `Template ${want.name} (${language})`;
+    const t = templates.find((x) => x.name === want.name && x.language === language);
     const missing = want.otp ? "warn" : "fail";
     const why = want.otp ? " Until then staff who forget their password need the owner to send a new sign-in link." : "";
     if (!t) { out.push({ level: missing, name, detail: `not found. Submit it as in docs/whatsapp-templates.md.${why}` }); continue; }

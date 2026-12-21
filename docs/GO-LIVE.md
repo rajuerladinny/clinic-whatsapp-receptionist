@@ -169,8 +169,26 @@ approved in the clinic's language, or a staff phone that is not a test recipient
    `add-clinic` and `preflight` (it lists each doctor's days). The receptionist then asks which
    doctor the patient wants, or suggests one by speciality, reminders name the doctor, and the
    day view gets a row of doctor buttons to see one doctor's day.
-6. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
-7. For the first week, read every chat on the dashboard each evening. Note wrong or weak
+6. Languages. Ask which languages the clinic's patients write in. The default is Hindi
+   (Hinglish) and English. For a clinic in, say, Hyderabad:
+   ```json
+   "languages": ["te", "en", "hi"]
+   ```
+   The first is used when a patient's language is not known yet or not on the list. Codes:
+   `en`, `hi`, `te` Telugu, `ta` Tamil, `kn` Kannada, `ml` Malayalam, `mr` Marathi, `bn` Bengali,
+   `gu` Gujarati. The receptionist replies in the patient's language (taken from the script they
+   write in, their voice note, or what they ask for), and reminders, review requests, follow-ups
+   and payment messages go out in it with English below. Staff can change a patient's language
+   on the chat page.
+
+   **Before switching a regional language on, have a native speaker read its messages once**
+   (the `te`, `ta`, ... blocks in `src/i18n.ts`, about a dozen short lines each) and send any
+   fixes; they were written for this app and have not been checked by a native speaker yet.
+   For reminders after the 24-hour window, submit the patient templates in that language too
+   (docs/whatsapp-templates.md) and list them in `templates.languages`. Preflight warns about
+   both.
+7. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
+8. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 
 **To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo

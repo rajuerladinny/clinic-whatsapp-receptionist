@@ -1,3 +1,4 @@
+import { languageFor, messages } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import {
   type Appointment, type Db, type Payment, addMessage, expiredHolds, getAppointment, getPatient, insertPayment, paymentByLink,
@@ -75,10 +76,7 @@ export async function sendDepositLinks(ctx: AppCtx, clinic: ClinicProfile, booke
       updatePayment(ctx.db, p.id, now, { status: "awaiting", link_id: link.id, short_url: link.shortUrl });
       const minutes = Math.max(1, Math.floor((p.hold_until - now) / MIN));
       const amount = rupees(p.amount_paise);
-      const text =
-        `Slot ${minutes} minute ke liye hold hai ⏳ Confirm karne ke liye ${amount} advance yahan pay karein (UPI/card):\n${link.shortUrl}\n` +
-        `Payment na hone par slot release ho jayega.\n\n` +
-        `Your slot is held for ${minutes} minutes. Please pay the ${amount} advance at the link above to confirm. ${clinic.payments.note}`;
+      const text = messages(languageFor(clinic.languages, patient?.language)).depositHold(minutes, amount, link.shortUrl, clinic.payments.note);
       await ctx.sender.sendText(clinic, appt.wa_id, text);
       addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
     } catch (err) {
@@ -134,9 +132,7 @@ export async function releaseUnpaidHolds(ctx: AppCtx, clinics: Map<string, Clini
     if (!appt || (appt.status !== "booked" && appt.status !== "confirmed")) continue;
     setAppointmentStatus(ctx.db, appt.id, "cancelled");
     const when = friendly(appt.date, appt.time);
-    await tell(ctx, clinic, p.wa_id,
-      `Advance payment nahi mila, isliye *${when}* ka slot release kar diya gaya hai. Dobara book karna ho to yahan message karein. 🙏\n` +
-      `We did not receive the advance, so the ${when} slot has been released. Message us here to book again.`, now);
+    await tell(ctx, clinic, p.wa_id, msgsFor(ctx, clinic, p.wa_id).depositReleased(when), now);
   }
 }
 
@@ -157,18 +153,14 @@ export async function handlePaid(ctx: AppCtx, clinic: ClinicProfile, linkId: str
   const amount = rupees(p.amount_paise);
   if (wasHeld && active) {
     setAppointmentStatus(ctx.db, appt.id, "confirmed");
-    await tell(ctx, clinic, p.wa_id,
-      `${amount} mil gaye, dhanyavaad! ✅ Aapka appointment confirm hai: *${friendly(appt.date, appt.time)}*.\n` +
-      `Payment received. Your appointment is confirmed.`, now);
+    await tell(ctx, clinic, p.wa_id, msgsFor(ctx, clinic, p.wa_id).paidConfirmed(amount, friendly(appt.date, appt.time)), now);
     return;
   }
   // Paid after the slot was released, or after staff skipped the deposit or the visit was cancelled.
   const patient = getPatient(ctx.db, clinic.id, p.wa_id);
   await raiseHandover(ctx, clinic, p.wa_id, patient?.name ?? null, "unanswered",
     `Paid ${amount} after the slot${appt ? ` (${friendly(appt.date, appt.time)})` : ""} was released or cancelled. Rebook the patient, or refund in Razorpay.`);
-  await tell(ctx, clinic, p.wa_id,
-    `${amount} mil gaye, dhanyavaad. Slot pehle hi release ho chuka tha, clinic team aapko jaldi call karegi. 🙏\n` +
-    `Payment received, but the slot had already been released. The clinic team will call you shortly.`, now);
+  await tell(ctx, clinic, p.wa_id, msgsFor(ctx, clinic, p.wa_id).paidTooLate(amount), now);
 }
 
 /** Staff chose to skip the deposit for this appointment: the slot stays booked. */
@@ -207,6 +199,11 @@ async function cancelLinkQuietly(ctx: AppCtx, clinic: ClinicProfile, p: Payment)
   } catch (err) {
     ctx.log?.(`Could not cancel payment link ${p.link_id}`, err); // it expires on its own anyway
   }
+}
+
+/** Fixed messages in this patient's language. */
+function msgsFor(ctx: AppCtx, clinic: ClinicProfile, waId: string) {
+  return messages(languageFor(clinic.languages, getPatient(ctx.db, clinic.id, waId)?.language));
 }
 
 async function tell(ctx: AppCtx, clinic: ClinicProfile, waId: string, text: string, now: number) {

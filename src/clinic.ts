@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LANG_CODES } from "./i18n.js";
 
 const time = z.string().regex(/^\d{2}:\d{2}$/, "use HH:MM, 24-hour");
 const day = z.array(z.tuple([time, time])).default([]);
@@ -54,6 +55,11 @@ export const ClinicProfile = z.object({
   // Reminder and summary times (clinic local hour, 0-23).
   eveningReminderHour: z.number().int().min(0).max(23).default(19),
   dailySummaryHour: z.number().int().min(0).max(23).default(21),
+  // Languages the receptionist writes in: it answers each patient in their own language when it
+  // is listed here, otherwise in the first one. Automatic messages (reminders, review requests...)
+  // also go out in the patient's language, with English below. Codes: en, hi, te, ta, kn, ml, mr, bn, gu.
+  languages: z.array(z.enum(LANG_CODES)).min(1).default(["hi", "en"])
+    .refine((l) => new Set(l).size === l.length, "list each language once"),
   // Turn patients' voice notes into text (needs SARVAM_API_KEY on the server). Set false if the
   // clinic does not want recordings sent to the speech-to-text service.
   voiceNotes: z.boolean().default(true),
@@ -107,6 +113,9 @@ export const ClinicProfile = z.object({
   // Names of the approved WhatsApp message templates (see docs/whatsapp-templates.md).
   templates: z.object({
     language: z.string().default("en"),
+    // More languages the patient templates (reminder, review request, follow-up) are approved in,
+    // with the same names. A patient whose language is listed gets the template in it.
+    languages: z.array(z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/)).default([]),
     reminder: z.string().default("appointment_reminder"),
     staffAlert: z.string().default("staff_alert"),
     dailySummary: z.string().default("daily_summary"),
@@ -115,7 +124,7 @@ export const ClinicProfile = z.object({
     // Meta "Authentication" template with a copy-code button; sends staff their password-reset code.
     loginCode: z.string().default("staff_login_code"),
   }).default({
-    language: "en", reminder: "appointment_reminder", staffAlert: "staff_alert",
+    language: "en", languages: [], reminder: "appointment_reminder", staffAlert: "staff_alert",
     dailySummary: "daily_summary", reviewRequest: "review_request", followUp: "follow_up_reminder",
     loginCode: "staff_login_code",
   }),

@@ -9,7 +9,7 @@
 [![Languages: Hindi · Hinglish · English](https://img.shields.io/badge/replies-Hindi%20%C2%B7%20Hinglish%20%C2%B7%20English-0b6e4f.svg)](#key-safeguards)
 [![Status: prototype](https://img.shields.io/badge/status-prototype-orange.svg)](#important-limitations)
 
-A WhatsApp receptionist for small clinics in India. It replies to patients **24x7 in Hindi, Hinglish or English**, books appointments into the clinic's real timings, reminds patients before their visit, hands anything it can't answer to clinic staff, and sends the doctor a summary every night.
+A WhatsApp receptionist for small clinics in India. It replies to patients **24x7 in Hindi, Hinglish or English, and in Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali or Gujarati where the clinic turns them on**, books appointments into the clinic's real timings, reminds patients before their visit, hands anything it can't answer to clinic staff, and sends the doctor a summary every night.
 
 | Clinic dashboard (on the receptionist's phone) | A patient booking on WhatsApp, as staff see it |
 |---|---|
@@ -169,7 +169,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Voice notes understood in Hindi, Hinglish, English and 20 other Indian languages (Sarvam AI)
 - [x] Staff reset a forgotten password themselves with a code on WhatsApp
 - [ ] First run against the live Claude API and a Meta test number
-- [ ] Regional languages beyond Hindi
+- [x] Replies and automatic messages in Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali and Gujarati (per clinic)
 - [x] Separate calendar for each doctor: own hours, visit length and leave days
 
 ## Features
@@ -185,6 +185,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Voice notes turned into text with Sarvam AI and answered like typed messages; staff see them as `[Voice note] ...` in the chat
 - Photos and documents (and voice notes that can't be understood): polite "please type" reply plus a staff alert
 - Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
+- Regional languages: each clinic chooses its languages; the receptionist replies in the patient's language (from their script, their voice note or what they ask for), and reminders, review requests, follow-ups and payment messages go out in that language with English below; staff can change a patient's language on the chat page
 - Clinics with several doctors: each doctor has their own calendar (hours, visit length, leave days); the receptionist asks which doctor or suggests one by speciality, reminders name the doctor, and the day view can show one doctor's day
 - Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; Forgot password? sends a reset code to the staff member's WhatsApp; activity log of who did what
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
@@ -237,7 +238,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 141 tests: booking, doctor calendars, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
+npm test            # 160 tests: booking, doctor calendars, languages, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
 npm run typecheck
 ```
 
@@ -282,7 +283,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Self-service password reset needs the `staff_login_code` Authentication template approved by Meta; until then, forgotten passwords go through the clinic owner. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. With several doctors, every staff sign-in sees all doctors' calendars, and the nightly summary covers the whole clinic, not each doctor. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Self-service password reset needs the `staff_login_code` Authentication template approved by Meta; until then, forgotten passwords go through the clinic owner. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. The regional-language messages were written for this app and need one read-through by a native speaker before a clinic turns a language on; staff pages are in English only. With several doctors, every staff sign-in sees all doctors' calendars, and the nightly summary covers the whole clinic, not each doctor. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

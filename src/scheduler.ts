@@ -1,4 +1,5 @@
 import { doctorLabel } from "./doctors.js";
+import { type Lang, languageFor, messages, templateLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import {
   type Appointment, activeAppointmentsBetween, addMessage, allClinics, appointmentsOn, attendedWithoutReview,
@@ -61,23 +62,22 @@ async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointmen
   // With several doctors, say whose appointment it is (inside the clinic value, so the approved template still fits).
   const doctor = doctorLabel(clinic, appt.doctor_id);
   const where = doctor ? `${clinic.name} (${doctor})` : clinic.name;
-  const lead = which === "evening" ? "kal" : "aaj";
-  const text =
-    `Namaste ${appt.patient_name} 🙏\nReminder: ${where} mein aapka appointment ${lead} *${when}* par hai.\n` +
-    `Your appointment at ${where} is on ${when}. Please confirm or reschedule.`;
   const patient = getPatient(ctx.db, clinic.id, appt.wa_id);
+  const lang = languageFor(clinic.languages, patient?.language);
+  const m = messages(lang);
+  const text = m.reminder(appt.patient_name, where, when, which === "short");
   try {
     if (patient && now - patient.last_inbound_at < SERVICE_WINDOW_MS) {
       // Chat window is open: free-form buttons, no template charge.
       await ctx.sender.sendButtons(clinic, appt.wa_id, text, [
-        { id: `CONFIRM:${appt.id}`, title: "Confirm ✅" },
-        { id: `RESCHEDULE:${appt.id}`, title: "Reschedule" },
+        { id: `CONFIRM:${appt.id}`, title: m.button("confirm") },
+        { id: `RESCHEDULE:${appt.id}`, title: m.button("reschedule") },
       ]);
     } else {
       await ctx.sender.sendTemplate(
         clinic, appt.wa_id, clinic.templates.reminder,
         [appt.patient_name, where, when],
-        [`CONFIRM:${appt.id}`, `RESCHEDULE:${appt.id}`],
+        [`CONFIRM:${appt.id}`, `RESCHEDULE:${appt.id}`], templateLanguage(clinic.templates, lang),
       );
     }
     addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
@@ -87,12 +87,8 @@ async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointmen
 }
 
 /** Message text for a review request (also saved in the chat, so staff can see it). */
-export function reviewText(clinic: ClinicProfile, name: string, link: string): string {
-  return (
-    `Namaste ${name} 🙏\n${clinic.name} aane ke liye dhanyavaad. ` +
-    `Kya aap Google par apna anubhav share karenge? Isse doosre patients ko sahi clinic chunne mein madad milti hai.\n` +
-    `Thank you for visiting ${clinic.name}. Could you share your experience on Google? It takes a minute:\n${link}`
-  );
+export function reviewText(clinic: ClinicProfile, name: string, link: string, lang: Lang = clinic.languages[0]): string {
+  return messages(lang).review(name, clinic.name, link);
 }
 
 /**
@@ -120,12 +116,13 @@ async function maybeAskForReview(ctx: AppCtx, clinic: ClinicProfile, appt: Appoi
   if (!recordReview(ctx.db, appt, "sent", now)) return; // already decided
 
   const name = patient.name || appt.patient_name;
-  const text = reviewText(clinic, name, cfg.link);
+  const lang = languageFor(clinic.languages, patient.language);
+  const text = reviewText(clinic, name, cfg.link, lang);
   try {
     if (now - patient.last_inbound_at < SERVICE_WINDOW_MS) {
       await ctx.sender.sendText(clinic, appt.wa_id, text);
     } else {
-      await ctx.sender.sendTemplate(clinic, appt.wa_id, clinic.templates.reviewRequest, [name, clinic.name, cfg.link]);
+      await ctx.sender.sendTemplate(clinic, appt.wa_id, clinic.templates.reviewRequest, [name, clinic.name, cfg.link], [], templateLanguage(clinic.templates, lang));
     }
     addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
   } catch (err) {

@@ -8,6 +8,16 @@ language `hi`, then set `templates.language` in the clinic file). The fourth is 
 
 Names must match the clinic file's `templates` section (defaults shown).
 
+**Templates in more languages.** For a clinic whose patients write Telugu, Tamil, etc. (see
+`languages` in docs/GO-LIVE.md), add a version of the patient templates (`appointment_reminder`,
+`review_request`, `follow_up_reminder`) in that language: same name, same values in the same
+order, same buttons in the same order, with the language set in WhatsApp Manager (Telugu `te`,
+Tamil `ta`, Kannada `kn`, Malayalam `ml`, Marathi `mr`, Bengali `bn`, Gujarati `gu`, Hindi `hi`).
+Once approved, list the codes in the clinic file, e.g. `"templates": { "languages": ["te"] }`.
+Patients whose language is listed then get the template in it; everyone else gets the
+`templates.language` version. Staff templates (`staff_alert`, `daily_summary`,
+`staff_login_code`) stay in one language. Have a native speaker write or check the wording.
+
 ## 1. `appointment_reminder` (sent to patients)
 
 Body:

@@ -8,12 +8,13 @@ import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
   type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses, followUpsFor, cancelFollowUp, paymentsForAppointments,
-  recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPausedUntil,
+  recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPatientLanguage, setPausedUntil,
 } from "./db.js";
 import type { AppCtx } from "./handler.js";
 import { REVIEW_MAX_AGE_MS } from "./scheduler.js";
 import { followUpNote, planFollowUp } from "./followups.js";
 import { afterCancel, rupees, waiveDeposit } from "./deposits.js";
+import { LANGUAGES, isLang, languageFor } from "./i18n.js";
 import { type Doctor, calendarIds, doctorLabel, doctorsOf, findDoctor, multiDoctor } from "./doctors.js";
 import { addDays, dayLabel, friendly, localParts } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
@@ -498,6 +499,11 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
         <span class="actions" style="margin:0">${paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn sm") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn sm primary")}
         ${nav.post(`/chat/${waId}/resolve`, "Mark issues done", "btn sm")}</span>
       </div>
+      ${clinic.languages.length > 1 ? `<section class="card lang-card"><form class="lang-form" method="post" action="${nav.base}/chat/${waId}/language">${nav.hidden()}
+        <label for="lang">Language for automatic messages</label>
+        <select id="lang" name="language">${clinic.languages.map((l) => `<option value="${l}"${l === languageFor(clinic.languages, patient.language) ? " selected" : ""}>${esc(LANGUAGES[l])}</option>`).join("")}</select>
+        <button class="btn sm">Save</button></form>
+        <p class="muted small" style="margin:6px 0 0">${isLang(patient.language) ? `Patient writes in ${esc(LANGUAGES[patient.language])}.` : "Not known yet; set from the patient's messages."} Reminders, review requests and other automatic messages use this, with English below.</p></section>` : ""}
       <section class="card"><div class="chat">${msgs || '<p class="empty">No messages.</p>'}</div></section>
       <section class="card"><div class="card-head"><h2>Reply as the clinic</h2></div>
         ${windowOpen ? `<form method="post" action="${nav.base}/chat/${waId}/reply">${nav.hidden()}
@@ -508,6 +514,17 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
   });
 
   const back = (res: Response, waId: string) => res.redirect(303, navFor(clinicOf(res), authOf(res)).link(`/chat/${waId}`));
+
+  r.post("/:clinicId/chat/:waId/language", (req, res) => {
+    const clinic = clinicOf(res);
+    const waId = String(req.params.waId);
+    const language = String(req.body.language ?? "");
+    if (getPatient(ctx.db, clinic.id, waId) && clinic.languages.includes(language as never)) {
+      setPatientLanguage(ctx.db, clinic.id, waId, language);
+      log(res, "Set patient language", `+${waId}: ${LANGUAGES[language as keyof typeof LANGUAGES]}`);
+    }
+    back(res, waId);
+  });
 
   r.post("/:clinicId/chat/:waId/takeover", (req, res) => {
     const waId = String(req.params.waId);

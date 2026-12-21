@@ -16,6 +16,8 @@ export interface Patient {
   paused_until: number;
   last_inbound_at: number;
   created_at: number;
+  /** The patient's language code ("" until known). */
+  language: string;
 }
 
 export interface MessageRow {
@@ -70,6 +72,7 @@ CREATE TABLE IF NOT EXISTS patients (
   paused_until INTEGER NOT NULL DEFAULT 0,
   last_inbound_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
+  language TEXT NOT NULL DEFAULT '',
   UNIQUE (clinic_id, wa_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -202,6 +205,8 @@ export function openDb(file: string): Db {
   // Columns added after the first release; CREATE TABLE IF NOT EXISTS leaves old tables as they were.
   const cols = (db.prepare("PRAGMA table_info(appointments)").all() as { name: string }[]).map((c) => c.name);
   if (cols.length && !cols.includes("doctor_id")) db.exec("ALTER TABLE appointments ADD COLUMN doctor_id TEXT NOT NULL DEFAULT ''");
+  const pcols = (db.prepare("PRAGMA table_info(patients)").all() as { name: string }[]).map((c) => c.name);
+  if (pcols.length && !pcols.includes("language")) db.exec("ALTER TABLE patients ADD COLUMN language TEXT NOT NULL DEFAULT ''");
   db.exec(SCHEMA);
   return db;
 }
@@ -255,6 +260,10 @@ export function getPatient(db: Db, clinicId: string, waId: string): Patient | un
 
 export function touchInbound(db: Db, clinicId: string, waId: string, at = Date.now()): void {
   db.prepare("UPDATE patients SET last_inbound_at = ? WHERE clinic_id = ? AND wa_id = ?").run(at, clinicId, waId);
+}
+
+export function setPatientLanguage(db: Db, clinicId: string, waId: string, language: string): void {
+  db.prepare("UPDATE patients SET language = ? WHERE clinic_id = ? AND wa_id = ?").run(language, clinicId, waId);
 }
 
 export function setPausedUntil(db: Db, clinicId: string, waId: string, until: number): void {

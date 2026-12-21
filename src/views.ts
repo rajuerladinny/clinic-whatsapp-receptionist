@@ -64,6 +64,9 @@ form.inline{display:inline}
 .chip.on{background:var(--brand,#0b7250);border-color:var(--brand,#0b7250);color:#fff}
 .chip.on span{color:#d9efe6}
 .meta .doc{font-weight:600;color:var(--ink,#1d2621)}
+.lang-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.lang-form label{flex:1 1 100%;font-weight:600;font-size:14px}
+.lang-form select{flex:1;min-height:36px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 4px}
 .stat{background:var(--bg);border-radius:10px;padding:8px 10px}.stat b{display:block;font-size:20px;line-height:1.2}.stat span{font-size:12px;color:var(--muted)}
 .empty{color:var(--muted);text-align:center;padding:14px 0}

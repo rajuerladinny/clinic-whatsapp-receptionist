@@ -1,3 +1,4 @@
+import { type Lang, languageFor, messages, templateLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import {
   type Appointment, type FollowUp, addMessage, cancelFollowUp, getPatient, hasOpenHandover, pendingFollowUpsDueBy,
@@ -47,11 +48,8 @@ export function dueLabel(date: string, today: string): string {
   return date.slice(0, 4) === today.slice(0, 4) ? dayLabel(date) : `${dayLabel(date)} ${date.slice(0, 4)}`;
 }
 
-export function followUpText(clinic: ClinicProfile, name: string, ruleName: string): string {
-  return (
-    `Namaste ${name} 🙏\n${clinic.name} mein aapka *${ruleName}* ab due hai. Kya hum aapke liye time book karein?\n` +
-    `Your ${ruleName} at ${clinic.name} is due. Would you like to book a time?`
-  );
+export function followUpText(clinic: ClinicProfile, name: string, ruleName: string, lang: Lang = clinic.languages[0]): string {
+  return messages(lang).followUp(name, ruleName, clinic.name);
 }
 
 /** Runs every minute from the scheduler: sends the follow-ups that are due today. */
@@ -84,16 +82,18 @@ async function maybeSend(ctx: AppCtx, clinic: ClinicProfile, fu: FollowUp, now: 
 
   setFollowUpStatus(ctx.db, fu.id, "sent", now);
   const name = patient.name || fu.patient_name;
-  const text = followUpText(clinic, name, fu.rule_name);
+  const lang = languageFor(clinic.languages, patient.language);
+  const m = messages(lang);
+  const text = followUpText(clinic, name, fu.rule_name, lang);
   const payloads = [`FOLLOWUP_BOOK:${fu.id}`, `FOLLOWUP_NO:${fu.id}`];
   try {
     if (now - patient.last_inbound_at < SERVICE_WINDOW_MS) {
       await ctx.sender.sendButtons(clinic, fu.wa_id, text, [
-        { id: payloads[0], title: "Book a time" },
-        { id: payloads[1], title: "Not now" },
+        { id: payloads[0], title: m.button("book") },
+        { id: payloads[1], title: m.button("notNow") },
       ]);
     } else {
-      await ctx.sender.sendTemplate(clinic, fu.wa_id, clinic.templates.followUp, [name, fu.rule_name, clinic.name], payloads);
+      await ctx.sender.sendTemplate(clinic, fu.wa_id, clinic.templates.followUp, [name, fu.rule_name, clinic.name], payloads, templateLanguage(clinic.templates, lang));
     }
     addMessage(ctx.db, clinic.id, fu.wa_id, "bot", text, now);
   } catch (err) {

@@ -8,7 +8,7 @@ A short map of the codebase. For setup, features and limitations, see [README.md
 
 An Express app that answers clinic patients on WhatsApp with Claude, books appointments, sends reminders, and gives clinic staff a dashboard.
 
-- **Patients** chat on WhatsApp in Hindi, Hinglish or English, book, confirm and reschedule.
+- **Patients** chat on WhatsApp in Hindi, Hinglish or English (and Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali or Gujarati where the clinic turns them on), book, confirm and reschedule.
 - **Clinic staff** get alerts and a nightly summary on WhatsApp, and use the dashboard to see bookings and take over chats.
 - **You (the operator)** add clinics from a JSON file and run one server for all of them.
 
@@ -66,13 +66,14 @@ clinic-whatsapp-receptionist/
 | `src/deposits.ts` | Advance deposits: holding a slot, sending the link, paid notices, releasing unpaid holds, moving a deposit on reschedule |
 | `src/razorpay.ts` | Razorpay Payment Links client (swappable `PaymentGateway`) and webhook signature check |
 | `src/voice.ts` | Voice notes: Sarvam AI speech-to-text client (swappable `Transcriber`) |
+| `src/i18n.ts` | Languages: finding a patient's language from their script, and every fixed message (reminders, review requests, payment notes...) in each language, with English below |
 
 ## Data
 
 | Table | Holds |
 |---|---|
 | `clinics` | Clinic profile JSON, keyed by id and WhatsApp phone number ID |
-| `patients` | One row per clinic and WhatsApp number; name, bot pause, last message time |
+| `patients` | One row per clinic and WhatsApp number; name, language, bot pause, last message time |
 | `messages` | Chat history (patient, bot, staff, system) |
 | `appointments` | Date, time, doctor, status, reminder flags |
 | `handovers` | Chats that need staff, open or resolved |

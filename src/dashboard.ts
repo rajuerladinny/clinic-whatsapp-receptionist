@@ -14,6 +14,7 @@ import type { AppCtx } from "./handler.js";
 import { REVIEW_MAX_AGE_MS } from "./scheduler.js";
 import { followUpNote, planFollowUp } from "./followups.js";
 import { afterCancel, rupees, waiveDeposit } from "./deposits.js";
+import { type Doctor, calendarIds, doctorLabel, doctorsOf, findDoctor, multiDoctor } from "./doctors.js";
 import { addDays, dayLabel, friendly, localParts } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
@@ -58,6 +59,16 @@ function safeNext(clinic: ClinicProfile, next: unknown): string {
 /** 919800022222 -> "+91 98000 22222"; other numbers just get a +. */
 function showPhone(p: string): string {
   return /^91\d{10}$/.test(p) ? `+91 ${p.slice(2, 7)} ${p.slice(7)}` : `+${p}`;
+}
+
+/** The day view to return to after a button: same day, same doctor filter. */
+function backQuery(clinic: ClinicProfile, body: Record<string, unknown>): string {
+  const q = new URLSearchParams();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(body.date))) q.set("date", String(body.date));
+  const doctor = String(body.doctor ?? "");
+  if (doctor && multiDoctor(clinic) && clinic.doctors.some((d) => d.id === doctor)) q.set("doctor", doctor);
+  const s = q.toString();
+  return s ? `?${s}` : "";
 }
 
 const actionLabel: Record<string, string> = { attended: "Came", no_show: "No-show", cancelled: "Cancel" };
@@ -321,7 +332,24 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const today = localParts(t, clinic.timezone).date;
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : today;
 
-    const appts = appointmentsOn(ctx.db, clinic.id, date);
+    // With several doctors: one doctor's calendar (?doctor=id) or everyone's.
+    const multi = multiDoctor(clinic);
+    const doctor = multi && req.query.doctor ? findDoctor(clinic, String(req.query.doctor)) : undefined;
+    const dq = doctor ? `&doctor=${encodeURIComponent(doctor.id)}` : "";
+    const allAppts = appointmentsOn(ctx.db, clinic.id, date);
+    const inCalendar = (d: Doctor) => {
+      const ids = calendarIds(clinic, d);
+      return (a: (typeof allAppts)[number]) => !ids || ids.includes(a.doctor_id);
+    };
+    const appts = doctor ? allAppts.filter(inCalendar(doctor)) : allAppts;
+    const dayFields = `<input type="hidden" name="date" value="${date}">${doctor ? `<input type="hidden" name="doctor" value="${esc(doctor.id)}">` : ""}`;
+    const doctorChips = multi ? `<nav class="chips" aria-label="Doctor">${[
+      `<a class="chip${doctor ? "" : " on"}" href="${nav.link(`?date=${date}`)}"${doctor ? "" : ' aria-current="page"'}>All<span>${allAppts.length}</span></a>`,
+      ...doctorsOf(clinic).map((d) => {
+        const on = doctor?.id === d.id;
+        return `<a class="chip${on ? " on" : ""}" href="${nav.link(`?date=${date}&doctor=${encodeURIComponent(d.id)}`)}"${on ? ' aria-current="page"' : ""}>${esc(d.name)}<span>${allAppts.filter(inCalendar(d)).length}</span></a>`;
+      }),
+    ].join("")}</nav>` : "";
     const reviews = reviewStatuses(ctx.db, appts.map((a) => a.id));
     const followUps = followUpsFor(ctx.db, appts.map((a) => a.id));
     const deposits = paymentsForAppointments(ctx.db, appts.map((a) => a.id));
@@ -339,7 +367,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const waiveButton = (a: (typeof appts)[number]) => {
       const p = deposits.get(a.id);
       return p && (p.status === "new" || p.status === "awaiting")
-        ? nav.post(`/appointments/${a.id}/waive-deposit`, "Skip deposit", "btn sm", `<input type="hidden" name="date" value="${date}">`)
+        ? nav.post(`/appointments/${a.id}/waive-deposit`, "Skip deposit", "btn sm", `${dayFields}`)
         : "";
     };
     const followUpBlock = (a: (typeof appts)[number]) => {
@@ -352,7 +380,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       const options = [...clinic.followUps.rules.map((r) => [r.name, r.name]), ["none", "No follow-up"]]
         .map(([v, label]) => `<option value="${esc(v)}"${v === current ? " selected" : ""}>${esc(label)}</option>`).join("");
       return `${note}<form class="followup-form" method="post" action="${nav.base}/appointments/${a.id}/follow-up">${nav.hidden()}
-        <input type="hidden" name="date" value="${date}"><select name="rule" aria-label="Follow-up for ${esc(a.patient_name)}">${options}</select>
+        ${dayFields}<select name="rule" aria-label="Follow-up for ${esc(a.patient_name)}">${options}</select>
         <button class="btn sm">Save</button></form>`;
     };
     const reviewNote = (a: (typeof appts)[number]) => {
@@ -367,10 +395,10 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       const [hm, ampm] = (friendly(a.date, a.time).split(", ").at(-1) ?? "").split(" ");
       const buttons = (["attended", "no_show", "cancelled"] as const).filter((s) => s !== a.status)
         .map((s) => nav.post(`/appointments/${a.id}/status`, actionLabel[s], s === "cancelled" ? "btn sm danger" : "btn sm",
-          `<input type="hidden" name="status" value="${s}"><input type="hidden" name="date" value="${date}">`)).join("");
+          `<input type="hidden" name="status" value="${s}">${dayFields}`)).join("");
       return `<li><div class="time">${esc(hm)}<span>${esc(ampm)}</span></div>
         <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}${depositPill(a)}</div>
-          <div class="meta"><a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}${reviewNote(a)}</div>
+          <div class="meta">${multi && !doctor ? `<b class="doc">${esc(doctorLabel(clinic, a.doctor_id))}</b> · ` : ""}<a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}${reviewNote(a)}</div>
           ${followUpBlock(a)}
           <div class="actions">${buttons}${waiveButton(a)}</div></div></li>`;
     }).join("");
@@ -393,17 +421,18 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     res.send(page(`${clinic.name} dashboard`, shell(res, "Dashboard", `
       <section class="card">
         <div class="daynav">
-          <a class="btn sm" href="${nav.link(`?date=${addDays(date, -1)}`)}" aria-label="Previous day">‹</a>
-          <div class="day">${esc(dayLabel(date))}<small>${date === today ? "Today" : `<a href="${nav.link(`?date=${today}`)}">Back to today</a>`}</small></div>
-          <a class="btn sm" href="${nav.link(`?date=${addDays(date, 1)}`)}" aria-label="Next day">›</a>
+          <a class="btn sm" href="${nav.link(`?date=${addDays(date, -1)}${dq}`)}" aria-label="Previous day">‹</a>
+          <div class="day">${esc(dayLabel(date))}<small>${date === today ? "Today" : `<a href="${nav.link(`?date=${today}${dq}`)}">Back to today</a>`}</small></div>
+          <a class="btn sm" href="${nav.link(`?date=${addDays(date, 1)}${dq}`)}" aria-label="Next day">›</a>
         </div>
+        ${doctorChips}
         <div class="stats">
           <div class="stat"><b>${expected}</b><span>Expected</span></div>
           <div class="stat"><b>${confirmed}</b><span>Confirmed</span></div>
           <div class="stat"><b>${open.length}</b><span>Need attention</span></div>
         </div>
       </section>
-      <section class="card"><div class="card-head"><h2>Appointments<span class="count">${appts.length}</span></h2></div>
+      <section class="card"><div class="card-head"><h2>${doctor ? `${esc(doctor.name)}'s appointments` : "Appointments"}<span class="count">${appts.length}</span></h2></div>
         ${apptRows ? `<ul class="list">${apptRows}</ul>` : '<p class="empty">No appointments on this day.</p>'}</section>
       <section class="card"><div class="card-head"><h2>Needs attention<span class="count">${open.length}</span></h2></div>
         ${handovers ? `<ul class="list">${handovers}</ul>` : '<p class="empty">Nothing pending. 🎉</p>'}</section>
@@ -423,8 +452,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       else cancelFollowUp(ctx.db, appt.id, now());
       if (status === "cancelled") await afterCancel(ctx, clinic, appt.id, now());
     }
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
-    res.redirect(303, nav.link(date));
+    res.redirect(303, nav.link(backQuery(clinic, req.body)));
   });
 
   r.post("/:clinicId/appointments/:id/waive-deposit", async (req, res) => {
@@ -434,8 +462,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     if (appt && appt.clinic_id === clinic.id && await waiveDeposit(ctx, clinic, appt.id, now())) {
       log(res, "Skipped deposit", `#${appt.id} ${appt.patient_name}, ${friendly(appt.date, appt.time)}`);
     }
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
-    res.redirect(303, nav.link(date));
+    res.redirect(303, nav.link(backQuery(clinic, req.body)));
   });
 
   r.post("/:clinicId/appointments/:id/follow-up", (req, res) => {
@@ -448,8 +475,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       const fu = planFollowUp(ctx, clinic, appt, now(), rule);
       log(res, fu ? `Set follow-up: ${fu.rule_name}` : "Removed follow-up", `#${appt.id} ${appt.patient_name}${fu ? `, due ${fu.due_date}` : ""}`);
     }
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date)) ? `?date=${req.body.date}` : "";
-    res.redirect(303, nav.link(date));
+    res.redirect(303, nav.link(backQuery(clinic, req.body)));
   });
 
   // ---------- one chat ----------

@@ -151,8 +151,26 @@ approved in the clinic's language, or a staff phone that is not a test recipient
    Run `add-clinic` and `preflight` (it checks the keys with Razorpay and prints the webhook
    URL). Book from your phone, pay with Razorpay's test UPI or card, and check the appointment
    shows "₹100 paid" and you get the receipt message. Then switch to Live mode keys.
-5. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
-6. For the first week, read every chat on the dashboard each evening. Note wrong or weak
+5. More than one doctor? Give each their own calendar. Ask each doctor which days and times
+   they see patients, how long a visit is, and any leave days already planned. Then add:
+   ```json
+   "doctors": [
+     { "id": "priya", "name": "Dr. Priya Sharma", "speciality": "Dentist" },
+     { "id": "arjun", "name": "Dr. Arjun Rao", "speciality": "Orthodontist (braces)",
+       "slotMinutes": 20, "daysOff": ["2027-01-04"],
+       "hours": { "mon": [], "tue": [["17:00", "19:00"]], "wed": [], "thu": [["17:00", "19:00"]],
+                  "fri": [], "sat": [], "sun": [] } }
+   ]
+   ```
+   A doctor without `hours`, `slotMinutes` or `patientsPerSlot` uses the clinic's. The clinic's
+   `holidays` close every calendar; `daysOff` is one doctor's leave. List the clinic's original
+   doctor first: appointments booked before this change stay in their calendar. Keep each `id`
+   the same for good (it is stored on every booking); rename freely with `name`. Run
+   `add-clinic` and `preflight` (it lists each doctor's days). The receptionist then asks which
+   doctor the patient wants, or suggests one by speciality, reminders name the doctor, and the
+   day view gets a row of doctor buttons to see one doctor's day.
+6. Add each staff member from the **Staff** page, and show them how to sign in and take over a chat.
+7. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 
 **To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo

@@ -36,6 +36,8 @@ export interface Appointment {
   time: string;
   start_at: number;
   reason: string;
+  /** Which doctor's calendar ("" in a one-doctor clinic, or from before doctors were added). */
+  doctor_id: string;
   status: AppointmentStatus;
   evening_reminder_sent: number;
   short_reminder_sent: number;
@@ -91,7 +93,8 @@ CREATE TABLE IF NOT EXISTS appointments (
   status TEXT NOT NULL DEFAULT 'booked',
   evening_reminder_sent INTEGER NOT NULL DEFAULT 0,
   short_reminder_sent INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  doctor_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS appointments_day ON appointments (clinic_id, date, time);
 CREATE TABLE IF NOT EXISTS handovers (
@@ -196,6 +199,9 @@ export function openDb(file: string): Db {
   const db = new Database(file);
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
+  // Columns added after the first release; CREATE TABLE IF NOT EXISTS leaves old tables as they were.
+  const cols = (db.prepare("PRAGMA table_info(appointments)").all() as { name: string }[]).map((c) => c.name);
+  if (cols.length && !cols.includes("doctor_id")) db.exec("ALTER TABLE appointments ADD COLUMN doctor_id TEXT NOT NULL DEFAULT ''");
   db.exec(SCHEMA);
   return db;
 }
@@ -314,36 +320,43 @@ export function markSeen(db: Db, waMessageId: string): boolean {
 
 // ---------- appointments ----------
 
-export function countBookedAt(db: Db, clinicId: string, date: string, time: string): number {
+/** SQL and values limiting appointments to one doctor's calendar (null: every appointment). */
+function doctorFilter(doctorIds: string[] | null | undefined): [string, string[]] {
+  return doctorIds ? [` AND doctor_id IN (${doctorIds.map(() => "?").join(",")})`, doctorIds] : ["", []];
+}
+
+export function countBookedAt(db: Db, clinicId: string, date: string, time: string, doctorIds?: string[] | null): number {
+  const [sql, ids] = doctorFilter(doctorIds);
   return (
     db
       .prepare(
-        "SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND time = ? AND status IN ('booked','confirmed')",
+        `SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND time = ? AND status IN ('booked','confirmed')${sql}`,
       )
-      .get(clinicId, date, time) as { n: number }
+      .get(clinicId, date, time, ...ids) as { n: number }
   ).n;
 }
 
-export function bookedTimesOn(db: Db, clinicId: string, date: string): Map<string, number> {
+export function bookedTimesOn(db: Db, clinicId: string, date: string, doctorIds?: string[] | null): Map<string, number> {
+  const [sql, ids] = doctorFilter(doctorIds);
   const rows = db
     .prepare(
-      "SELECT time, COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND status IN ('booked','confirmed') GROUP BY time",
+      `SELECT time, COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND status IN ('booked','confirmed')${sql} GROUP BY time`,
     )
-    .all(clinicId, date) as { time: string; n: number }[];
+    .all(clinicId, date, ...ids) as { time: string; n: number }[];
   return new Map(rows.map((r) => [r.time, r.n]));
 }
 
 export function insertAppointment(
   db: Db,
-  a: Pick<Appointment, "clinic_id" | "wa_id" | "patient_name" | "date" | "time" | "start_at" | "reason">,
+  a: Pick<Appointment, "clinic_id" | "wa_id" | "patient_name" | "date" | "time" | "start_at" | "reason"> & { doctor_id?: string },
   createdAt = Date.now(),
 ): Appointment {
   const r = db
     .prepare(
-      `INSERT INTO appointments (clinic_id, wa_id, patient_name, date, time, start_at, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO appointments (clinic_id, wa_id, patient_name, date, time, start_at, reason, doctor_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(a.clinic_id, a.wa_id, a.patient_name, a.date, a.time, a.start_at, a.reason, createdAt);
+    .run(a.clinic_id, a.wa_id, a.patient_name, a.date, a.time, a.start_at, a.reason, a.doctor_id ?? "", createdAt);
   return getAppointment(db, Number(r.lastInsertRowid))!;
 }
 

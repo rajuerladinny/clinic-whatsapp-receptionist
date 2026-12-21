@@ -54,6 +54,7 @@ clinic-whatsapp-receptionist/
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
 | `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
 | `src/booking.ts` | Free slots, booking in a transaction, cancelling |
+| `src/doctors.ts` | One calendar per doctor: each doctor's hours, visit length and leave days (a one-doctor clinic is one calendar built from the clinic's settings) |
 | `src/scheduler.ts` | Reminders, Google review requests and nightly summary; calls the follow-ups |
 | `src/followups.ts` | Follow-up reminders: choosing the rule, planning when a visit is marked Came, sending on the due day |
 | `src/dashboard.ts` | Staff web pages |
@@ -73,7 +74,7 @@ clinic-whatsapp-receptionist/
 | `clinics` | Clinic profile JSON, keyed by id and WhatsApp phone number ID |
 | `patients` | One row per clinic and WhatsApp number; name, bot pause, last message time |
 | `messages` | Chat history (patient, bot, staff, system) |
-| `appointments` | Date, time, status, reminder flags |
+| `appointments` | Date, time, doctor, status, reminder flags |
 | `handovers` | Chats that need staff, open or resolved |
 | `seen_messages` | WhatsApp message ids already handled |
 | `summaries_sent` | Which nightly summaries went out |

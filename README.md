@@ -170,7 +170,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - [x] Staff reset a forgotten password themselves with a code on WhatsApp
 - [ ] First run against the live Claude API and a Meta test number
 - [ ] Regional languages beyond Hindi
-- [ ] Separate calendars per doctor (Multi-doctor plan)
+- [x] Separate calendar for each doctor: own hours, visit length and leave days
 
 ## Features
 
@@ -185,6 +185,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Voice notes turned into text with Sarvam AI and answered like typed messages; staff see them as `[Voice note] ...` in the chat
 - Photos and documents (and voice notes that can't be understood): polite "please type" reply plus a staff alert
 - Staff dashboard: day view with Prev / Today / Next, Came / No-show / Cancel, chats needing attention, chat view, Take over, Hand back, Reply
+- Clinics with several doctors: each doctor has their own calendar (hours, visit length, leave days); the receptionist asks which doctor or suggests one by speciality, reminders name the doctor, and the day view can show one doctor's day
 - Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; Forgot password? sends a reset code to the staff member's WhatsApp; activity log of who did what
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
 - Demo page that never sends real messages
@@ -212,7 +213,7 @@ With `WHATSAPP_TOKEN` empty the app is in **demo mode**: outgoing messages are s
 
 ## Add a clinic
 
-1. Copy `clinics/example-clinic.json` to `clinics/<clinic-id>.json` and fill it in from the clinic's one-page form: name, doctor, address and map link, fees, services, FAQs, hours per weekday, holidays, slot length, staff phones.
+1. Copy `clinics/example-clinic.json` to `clinics/<clinic-id>.json` and fill it in from the clinic's one-page form: name, doctor, address and map link, fees, services, FAQs, hours per weekday, holidays, slot length, staff phones. For more than one doctor, add a `doctors` list (see docs/GO-LIVE.md).
 2. Set `phoneNumberId` to the clinic's WhatsApp **phone number ID** from Meta (not the phone number) and `dashboardKey` to a long random value (`openssl rand -hex 16`).
 3. Run `npm run add-clinic -- clinics/<clinic-id>.json`. Run it again after any change.
 4. Create the owner's dashboard sign-in: `npm run add-staff -- <clinic-id> <mobile> "<name>" --owner`. It prints a one-time link (valid 3 days) where they choose a password. The owner then adds the rest of the staff from the dashboard's **Staff** page, and can send each person their link on WhatsApp.
@@ -236,7 +237,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 127 tests: booking, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
+npm test            # 141 tests: booking, doctor calendars, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
 npm run typecheck
 ```
 
@@ -281,7 +282,7 @@ Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, G
 
 ## Important limitations
 
-**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Self-service password reset needs the `staff_login_code` Authentication template approved by Meta; until then, forgotten passwords go through the clinic owner. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
+**Prototype; do not switch on for a paying clinic until tested live.** Not yet run against the live Claude API or a real WhatsApp number. Self-service password reset needs the `staff_login_code` Authentication template approved by Meta; until then, forgotten passwords go through the clinic owner. SQLite on one server suits tens of clinics, not hundreds; backups run nightly, but the off-site copy needs a storage bucket set up (see GO-LIVE). Deposit refunds are done by the clinic in Razorpay, not by the app. With several doctors, every staff sign-in sees all doctors' calendars, and the nightly summary covers the whole clinic, not each doctor. Voice notes longer than about 30 seconds are not understood (Sarvam's quick API limit), and photos are not understood at all. Voice notes are sent to Sarvam AI to be turned into text; a clinic can turn this off with `"voiceNotes": false`. Reminder and summary times assume the server clock is correct. The bot does not store medical records, and should not be given any.
 
 ## Next steps
 

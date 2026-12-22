@@ -188,6 +188,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Regional languages: each clinic chooses its languages; the receptionist replies in the patient's language (from their script, their voice note or what they ask for), and reminders, review requests, follow-ups and payment messages go out in that language with English below; staff can change a patient's language on the chat page
 - Clinics with several doctors: each doctor has their own calendar (hours, visit length, leave days); the receptionist asks which doctor or suggests one by speciality, reminders name the doctor, and the day view can show one doctor's day
 - Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; Forgot password? sends a reset code to the staff member's WhatsApp; activity log of who did what
+- Cost counter for you, the operator: a **Costs** page shows what each clinic costs to run this month (AI, WhatsApp templates, voice notes, server share), per booking and projected for the month; clinic staff never see it
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
 - Demo page that never sends real messages
 
@@ -264,16 +265,21 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `SARVAM_API_KEY` | empty (voice notes off) | Sarvam AI key for turning voice notes into text |
 | `SARVAM_STT_MODE` | `codemix` | Sarvam output style: `codemix` (English words in English), `transcribe`, `translit` (all in English letters) |
 | `VOICE_MAX_PER_PATIENT_PER_HOUR` | `10` | Cost guard for voice notes |
+| `OPERATOR_PHONES` | empty (Costs page hidden) | Your phone number(s), with country code, comma-separated: who sees the **Costs** page |
+| `USD_TO_INR` | `88` | Rupees per dollar for AI and server prices on the Costs page |
 
 Per-clinic settings (reminder hour, summary hour, bot pause after staff reply, Google review link and timing, follow-up rules, deposit amount and Razorpay keys, template names) live in the clinic file.
 
 ## Running costs
 
+The dashboard's **Costs** page (for the numbers in `OPERATOR_PHONES`) counts real usage and
+prices it; the prices it uses are in `src/costs.ts` (`RATES`), checked on 22 Dec 2026.
+
 | Item | Estimate |
 |---|---|
-| Claude Haiku 5.5 | about ₹0.03 to ₹0.05 per reply |
-| WhatsApp replies to patients (service) | first 1,000 a month per number free in India |
-| WhatsApp reminders (utility templates) | about ₹0.12 to ₹0.15 each, free when sent as buttons inside the 24-hour window |
+| Claude Haiku 5.5 | $0.10 per million input tokens, $0.50 per million output tokens; roughly ₹1 per booking chat |
+| WhatsApp replies to patients (service) | free when the patient wrote within the last 24 hours |
+| WhatsApp reminders and staff alerts (utility templates) | about ₹0.115 each plus 18% GST, free when sent as buttons inside the 24-hour window |
 | Off-site backups (Cloudflare R2) | a nightly copy of a small database fits in R2's free allowance; see Cloudflare's R2 pricing |
 | Razorpay (advance deposits) | Razorpay's fee on each payment, paid by the clinic from its own account; see Razorpay's pricing |
 | Sarvam AI speech-to-text | billed by Sarvam for the audio sent; check sarvam.ai pricing before quoting clinics |

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ClinicProfile } from "./clinic.js";
 import { availableSlots, bookAppointment, cancelForPatient } from "./booking.js";
+import { recordAiUsage } from "./costs.js";
 import { config } from "./config.js";
 import { type Appointment, type Db, type MessageRow, setPatientLanguage, upcomingForPatient } from "./db.js";
 import { LANGUAGES, isLang, languageFor, messages as fixedMessages } from "./i18n.js";
@@ -238,6 +239,7 @@ export async function runReceptionist(opts: {
       tools: toolsFor(clinic),
       messages,
     });
+    recordAiUsage(db, clinic.id, response.usage, now);
 
     if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
       result.handovers.push({ kind: "unanswered", reason: `AI could not answer (${response.stop_reason})` });

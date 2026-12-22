@@ -66,6 +66,7 @@ clinic-whatsapp-receptionist/
 | `src/deposits.ts` | Advance deposits: holding a slot, sending the link, paid notices, releasing unpaid holds, moving a deposit on reschedule |
 | `src/razorpay.ts` | Razorpay Payment Links client (swappable `PaymentGateway`) and webhook signature check |
 | `src/voice.ts` | Voice notes: Sarvam AI speech-to-text client (swappable `Transcriber`) |
+| `src/costs.ts` | Cost counter: records AI tokens, WhatsApp template messages and voice-note seconds; prices them (`RATES`) for the operator-only Costs page |
 | `src/i18n.ts` | Languages: finding a patient's language from their script, and every fixed message (reminders, review requests, payment notes...) in each language, with English below |
 
 ## Data
@@ -82,4 +83,5 @@ clinic-whatsapp-receptionist/
 | `payments` | Advance deposits: appointment, amount, hold end, Razorpay link, status (new, awaiting, paid, expired, cancelled, waived, failed, refund_due) |
 | `follow_ups` | One planned follow-up per attended visit: rule, due date, status (pending, sent, accepted, declined, skipped, cancelled, failed) |
 | `review_requests` | One row per attended appointment: review request sent, skipped (asked recently) or failed |
+| `usage` | Cost counter: one row per counted item (clinic, time, kind such as `ai_input` or `wa_utility`, amount) |
 | `password_resets` | At most one live reset code per staff member: code hash, expiry (10 min), wrong tries |

@@ -45,6 +45,7 @@ Add these on Render. Don't paste them in chat or commit them to the repository.
 | `ANTHROPIC_API_KEY` | your Claude key |
 | `PUBLIC_BASE_URL` | `https://<your-app>.onrender.com` |
 | `SARVAM_API_KEY` | your Sarvam AI key (sign up at sarvam.ai), so voice notes are understood. Optional |
+| `OPERATOR_PHONES` | your own mobile with country code (e.g. `919800011111`), so the dashboard shows you a **Costs** page. Clinic staff never see it |
 | `DEMO_MODE` | `false` once a real clinic is live (it keeps `/demo` public) |
 
 Then, from Render's **Shell** tab, load the clinic and create the owner's dashboard sign-in:
@@ -233,3 +234,6 @@ These numbers are what will convince the doctor to keep paying:
 - No-shows compared with before (ask the clinic for a rough figure).
 - How often staff had to step in, and why.
 - Any wrong answer. Each one is a fix to the clinic file or the prompt.
+- What the clinic costs you: the **Costs** page shows this month so far, per booking, and the
+  whole month at this pace. Compare it with Anthropic's, Meta's and Render's own bills once, then
+  use it to set the clinic's price.

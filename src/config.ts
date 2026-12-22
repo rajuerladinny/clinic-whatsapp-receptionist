@@ -44,6 +44,12 @@ export const config = {
   // 64 hex characters (openssl rand -hex 32). Keep a copy somewhere safe: without it, uploaded backups cannot be read.
   backupEncryptionKey: env("BACKUP_ENCRYPTION_KEY"),
 
+  // Cost counter (dashboard Costs page). Only these staff phone numbers (with country code,
+  // comma-separated) see it: the costs are yours, not the clinic's.
+  operatorPhones: env("OPERATOR_PHONES").split(",").map((p) => p.replace(/\D/g, "")).filter(Boolean),
+  // Rupees per US dollar, for AI and server prices.
+  usdToInr: Number(env("USD_TO_INR", "88")),
+
   // Demo chat page at /demo/<clinicId> for showing doctors how it works.
   demoMode: env("DEMO_MODE", "false") === "true",
 };

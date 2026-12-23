@@ -259,7 +259,7 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Used in dashboard links sent to staff |
 | `OPERATOR_NAME` | (empty) | Business that runs the service, named on `/privacy` and `/data-deletion` |
 | `PRIVACY_EMAIL` | (empty) | Where patients send privacy questions and deletion requests |
-| `PRODUCT_NAME` | `ClinicDesk` | Product name on the homepage |
+| `PRODUCT_NAME` | `Swagatham` | Product name on the homepage |
 | `BUSINESS_ADDRESS`, `BUSINESS_PHONE` | (empty) | Shown on the homepage; must match the business's documents for Meta verification |
 | `CONTACT_EMAIL` | `PRIVACY_EMAIL` | Contact email on the homepage |
 | `SITE_DEMO_CLINIC` | (empty) | Clinic id whose `/demo` page the homepage links to |

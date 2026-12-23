@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 import { homePage, type SiteFacts } from "../src/site.js";
 
 const facts: SiteFacts = {
-  productName: "ClinicDesk", businessName: "Sample <Business>", businessAddress: "1 Sample Road, Sample Town",
+  productName: "Swagatham", businessName: "Sample <Business>", businessAddress: "1 Sample Road, Sample Town",
   businessPhone: "+91 90000 00000", contactEmail: "hello@example.com", demoClinicId: "sample-clinic",
 };
 
 describe("homepage", () => {
   it("shows the product, the escaped business details and the demo link", () => {
     const html = homePage(facts);
-    expect(html).toContain("<title>ClinicDesk");
+    expect(html).toContain("<title>Swagatham");
+    expect(html).toContain("Patients message, Swagatham replies");
+    expect(html).not.toContain("ClinicDesk");
     expect(html).toContain("Sample &lt;Business&gt;");
     expect(html).not.toContain("Sample <Business>");
     expect(html).toContain("1 Sample Road, Sample Town");

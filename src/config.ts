@@ -14,7 +14,7 @@ export const config = {
   privacyEmail: env("PRIVACY_EMAIL"),
   // Public homepage ("/"): Meta's business verification checks that it shows the same
   // name, address and phone as the business's documents.
-  productName: env("PRODUCT_NAME", "ClinicDesk"),
+  productName: env("PRODUCT_NAME", "Swagatham"),
   businessAddress: env("BUSINESS_ADDRESS"),
   businessPhone: env("BUSINESS_PHONE"),
   contactEmail: env("CONTACT_EMAIL"),

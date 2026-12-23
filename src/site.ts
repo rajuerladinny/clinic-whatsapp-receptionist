@@ -44,10 +44,10 @@ const FEATURES: [keyof typeof ICONS, string, string][] = [
   ["rupee", "Deposits for bookings", "Optionally asks for a small deposit through Razorpay to confirm a booking."],
 ];
 
-const STEPS: [string, string][] = [
+const steps = (name: string): [string, string][] => [
   ["Tell us about your clinic", "Doctors, timings, fees, services and the languages you want. We set up the receptionist with these details."],
   ["Connect your WhatsApp number", "We connect your clinic's WhatsApp Business number through Meta's official WhatsApp Business Platform."],
-  ["Patients message, ClinicDesk replies", "Patients chat as they do today. Your staff see everything on the dashboard and step in whenever they want."],
+  [`Patients message, ${name} replies`, "Patients chat as they do today. Your staff see everything on the dashboard and step in whenever they want."],
 ];
 
 const CSS = `
@@ -171,7 +171,7 @@ export function homePage(f: SiteFacts): string {
 <section id="how" class="alt"><div class="wrap">
   <h2>How it works</h2>
   <p class="sub">No app for patients to install, and nothing new for your staff to learn.</p>
-  <div class="steps">${STEPS.map(([h, p]) => `<div class="step"><h3>${h}</h3><p>${p}</p></div>`).join("")}</div>
+  <div class="steps">${steps(name).map(([h, p]) => `<div class="step"><h3>${h}</h3><p>${p}</p></div>`).join("")}</div>
 </div></section>
 
 <section><div class="wrap">

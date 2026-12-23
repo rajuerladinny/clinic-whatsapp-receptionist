@@ -4,6 +4,7 @@ import { config, isWhatsAppLive } from "./config.js";
 import { dashboardRouter, esc } from "./dashboard.js";
 import { clinicById } from "./db.js";
 import { demoPage } from "./demo.js";
+import { deletionPage, privacyPage, type PolicyFacts } from "./privacy.js";
 import { lastBackupStatus } from "./backup.js";
 import { depositsOn, handlePaid } from "./deposits.js";
 import { type AppCtx, handleEvent } from "./handler.js";
@@ -34,6 +35,14 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
       backup: b ? { ok: b.ok, at: new Date(b.at).toISOString() } : "none since start",
     });
   });
+
+  // Public privacy policy and data deletion pages (Meta needs both URLs to publish the app).
+  const facts = (): PolicyFacts => ({
+    operatorName: config.operatorName, privacyEmail: config.privacyEmail,
+    voiceNotes: !!config.sarvamApiKey, offsiteBackups: !!config.backupS3Url, backupDays: config.backupKeep,
+  });
+  app.get("/privacy", (_req, res) => void res.send(privacyPage(facts())));
+  app.get("/data-deletion", (_req, res) => void res.send(deletionPage(facts())));
 
   // Meta calls this once when you save the webhook URL in the app dashboard.
   app.get("/webhook", (req, res) => {

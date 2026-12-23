@@ -672,3 +672,26 @@ export function dayStats(db: Db, clinicId: string, date: string, dayStart: numbe
 export function claimSummary(db: Db, clinicId: string, date: string): boolean {
   return db.prepare("INSERT OR IGNORE INTO summaries_sent (clinic_id, date) VALUES (?, ?)").run(clinicId, date).changes === 1;
 }
+
+/** Counts of rows removed by deletePatientData, by table. */
+export type DeletedCounts = Record<"patients" | "messages" | "appointments" | "handovers" | "review_requests" | "follow_ups" | "payments" | "activity", number>;
+
+/**
+ * Remove everything stored about one patient at one clinic: the patient record, the chat,
+ * appointments and what hangs off them (reminders, follow-ups, review requests, deposits),
+ * open staff alerts, and activity-log lines that mention the number. Other clinics' data
+ * for the same number is left alone. Runs in one transaction.
+ */
+export function deletePatientData(db: Db, clinicId: string, waId: string): DeletedCounts {
+  const run = (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args).changes;
+  return db.transaction(() => ({
+    review_requests: run("DELETE FROM review_requests WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    follow_ups: run("DELETE FROM follow_ups WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    payments: run("DELETE FROM payments WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    appointments: run("DELETE FROM appointments WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    handovers: run("DELETE FROM handovers WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    messages: run("DELETE FROM messages WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    activity: run("DELETE FROM activity WHERE clinic_id = ? AND instr(COALESCE(detail, ''), ?) > 0", clinicId, waId),
+    patients: run("DELETE FROM patients WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+  }))();
+}

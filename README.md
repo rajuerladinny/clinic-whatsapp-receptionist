@@ -257,6 +257,8 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `WHATSAPP_VERIFY_TOKEN` | `change-me` | Webhook verification word |
 | `WHATSAPP_API_BASE` | `https://graph.facebook.com/v24.0` | Meta or a compatible provider |
 | `PUBLIC_BASE_URL` | `http://localhost:3000` | Used in dashboard links sent to staff |
+| `OPERATOR_NAME` | (empty) | Business that runs the service, named on `/privacy` and `/data-deletion` |
+| `PRIVACY_EMAIL` | (empty) | Where patients send privacy questions and deletion requests |
 | `DATABASE_PATH` | `./data/receptionist.db` | SQLite file |
 | `DEMO_MODE` | `false` | Turns on `/demo/<clinic-id>` |
 | `BACKUP_HOUR`, `BACKUP_TIMEZONE`, `BACKUP_KEEP` | `3`, `Asia/Kolkata`, `7` | When the nightly backup runs, and how many local copies to keep |

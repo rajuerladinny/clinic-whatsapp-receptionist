@@ -12,6 +12,13 @@ export const config = {
   // for these before an app can be published). Set them on Render; they are not secrets.
   operatorName: env("OPERATOR_NAME"),
   privacyEmail: env("PRIVACY_EMAIL"),
+  // Public homepage ("/"): Meta's business verification checks that it shows the same
+  // name, address and phone as the business's documents.
+  productName: env("PRODUCT_NAME", "ClinicDesk"),
+  businessAddress: env("BUSINESS_ADDRESS"),
+  businessPhone: env("BUSINESS_PHONE"),
+  contactEmail: env("CONTACT_EMAIL"),
+  siteDemoClinic: env("SITE_DEMO_CLINIC"),
 
   // Claude (the AI brain). A small, cheap model is enough for a receptionist.
   aiModel: env("AI_MODEL", "claude-haiku-5-5"),

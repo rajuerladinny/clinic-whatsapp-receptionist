@@ -190,7 +190,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; Forgot password? sends a reset code to the staff member's WhatsApp; activity log of who did what
 - Cost counter for you, the operator: a **Costs** page shows what each clinic costs to run this month (AI, WhatsApp templates, voice notes, server share), per booking and projected for the month; clinic staff never see it
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
-- Demo page that never sends real messages
+- Demo page for sales visits that looks like a WhatsApp chat on a phone (bold text, timestamps, typing indicator, free times as tappable pills) and never sends real messages
 
 ## Run the demo
 

@@ -18,6 +18,7 @@ import { LANGUAGES, isLang, languageFor } from "./i18n.js";
 import { type Doctor, calendarIds, doctorLabel, doctorsOf, findDoctor, multiDoctor } from "./doctors.js";
 import { costSummary, inr, isOperator, RATES } from "./costs.js";
 import { addDays, dayLabel, friendly, localParts, localToUtc, weekdayOf } from "./time.js";
+import { waFormat } from "./demo.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -75,6 +76,11 @@ function backQuery(clinic: ClinicProfile, body: Record<string, unknown>): string
 
 const actionLabel: Record<string, string> = { attended: "Came", no_show: "No-show", cancelled: "Cancel" };
 
+/** Chat page: start at the latest message; the reply box grows, Enter sends. */
+const CHAT_SCRIPT = `const t=document.querySelector(".wa-thread");if(t)t.scrollTop=t.scrollHeight;
+const a=document.querySelector(".wa-reply textarea");if(a){const g=()=>{a.style.height="auto";a.style.height=Math.min(a.scrollHeight,140)+"px"};a.addEventListener("input",g);
+a.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&a.value.trim()){e.preventDefault();a.form.requestSubmit()}})}`;
+
 /** Small line icons (stroke follows the text colour). */
 const svg = (d: string, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
@@ -87,6 +93,7 @@ const ICON = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.6A8 8 0 1 1 21 12z"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  chart: '<path d="M3 20h18"/><path d="M6 16l4-5 3 3 5-7"/>',
   stethoscope: '<path d="M6 3v6a4 4 0 0 0 8 0V3"/><path d="M10 13v2a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/>',
 };
 
@@ -535,27 +542,49 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const t = now();
     const paused = patient.paused_until > t;
     const windowOpen = t - patient.last_inbound_at < 24 * HOUR;
-    const who = { patient: patient.name || "Patient", bot: "Bot", staff: "Clinic staff", system: "" } as const;
-    const msgs = recentMessages(ctx.db, clinic.id, waId, 100).map((m) =>
-      `<div class="msg ${m.sender}"><span class="who">${esc(who[m.sender])}${who[m.sender] ? " · " : ""}${esc(fmtTime(clinic, m.created_at))}</span>${esc(m.body)}</div>`).join("");
-    res.send(page(`Chat with ${patient.name ?? waId}`, shell(res, `${patient.name || "Patient"} · +${waId}`, `
-      <div class="banner ${paused ? "staff" : "bot"}">
-        <span>${paused ? "Staff are handling this chat. The bot is quiet." : "The bot is answering this chat."}</span>
-        <span class="actions" style="margin:0">${paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn sm") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn sm primary")}
-        ${nav.post(`/chat/${waId}/resolve`, "Mark issues done", "btn sm")}</span>
-      </div>
-      ${clinic.languages.length > 1 ? `<section class="card lang-card"><form class="lang-form" method="post" action="${nav.base}/chat/${waId}/language">${nav.hidden()}
+    const who = { patient: "", bot: "Receptionist", staff: "Clinic staff", system: "" } as const;
+    const dayOf = (ms: number) => localParts(ms, clinic.timezone).date;
+    const today = dayOf(t);
+    const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-IN", { timeZone: clinic.timezone, hour: "numeric", minute: "2-digit" });
+    let lastDay = "";
+    let lastSender = "";
+    const msgs = recentMessages(ctx.db, clinic.id, waId, 100).map((m) => {
+      const d = dayOf(m.created_at);
+      const chip = d === lastDay ? "" : `<div class="wa-day"><span>${d === today ? "Today" : d === addDays(today, -1) ? "Yesterday" : esc(dayLabel(d))}</span></div>`;
+      const first = chip !== "" || m.sender !== lastSender;
+      lastDay = d; lastSender = m.sender;
+      if (m.sender === "system") return `${chip}<div class="wa-sys">${esc(m.body)}</div>`;
+      return `${chip}<div class="wa-m ${m.sender}${first ? " first" : ""}">${first && who[m.sender] ? `<span class="wa-who">${who[m.sender]}</span>` : ""}${waFormat(m.body)}<span class="wa-sp"></span><span class="wa-t">${esc(clock(m.created_at))}</span></div>`;
+    }).join("");
+    const name = patient.name || "Patient";
+    const langCard = clinic.languages.length > 1 ? `<section class="card"><form class="lang-form" method="post" action="${nav.base}/chat/${waId}/language">${nav.hidden()}
         <label for="lang">Language for automatic messages</label>
         <select id="lang" name="language">${clinic.languages.map((l) => `<option value="${l}"${l === languageFor(clinic.languages, patient.language) ? " selected" : ""}>${esc(LANGUAGES[l])}</option>`).join("")}</select>
         <button class="btn sm">Save</button></form>
-        <p class="muted small" style="margin:6px 0 0">${isLang(patient.language) ? `Patient writes in ${esc(LANGUAGES[patient.language])}.` : "Not known yet; set from the patient's messages."} Reminders, review requests and other automatic messages use this, with English below.</p></section>` : ""}
-      <section class="card"><div class="chat">${msgs || '<p class="empty">No messages.</p>'}</div></section>
-      <section class="card"><div class="card-head"><h2>Reply as the clinic</h2></div>
-        ${windowOpen ? `<form method="post" action="${nav.base}/chat/${waId}/reply">${nav.hidden()}
-          <textarea name="text" rows="3" required maxlength="2000" placeholder="Type a WhatsApp reply…" aria-label="Reply"></textarea>
-          <p style="margin:10px 0 0"><button class="btn primary">Send on WhatsApp</button></p></form>`
-          : '<p class="muted" style="margin:0">The patient last wrote more than 24 hours ago, so WhatsApp only allows approved templates. Please call them instead.</p>'}
-      </section>`, { href: nav.link(), label: "Dashboard" })));
+        <p class="muted small" style="margin:8px 0 0">${isLang(patient.language) ? `Patient writes in ${esc(LANGUAGES[patient.language])}.` : "Not known yet; set from the patient's messages."} Reminders, review requests and other automatic messages use this, with English below.</p></section>` : "";
+    res.send(page(`Chat with ${patient.name ?? waId}`, shell(res, `${name} · ${showPhone(waId)}`, `<div class="dash">
+      <div class="col">
+      <section class="card wa-card">
+        <div class="wa-head"><span class="avatar">${esc(initials(patient.name || waId.slice(-2)))}</span>
+          <div class="grow"><div class="name">${esc(name)}</div><div class="meta">${esc(showPhone(waId))}</div></div>
+          <span class="pill ${paused ? "k-patient_request" : "s-confirmed"}">${paused ? "Staff handling" : "Bot answering"}</span></div>
+        <div class="wa-thread">${msgs || '<p class="empty">No messages.</p>'}</div>
+        ${windowOpen ? `<form class="wa-reply" method="post" action="${nav.base}/chat/${waId}/reply">${nav.hidden()}
+          <textarea name="text" rows="1" required maxlength="2000" placeholder="Reply as the clinic…" aria-label="Reply"></textarea>
+          <button class="wa-send" aria-label="Send on WhatsApp"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button></form>`
+          : '<p class="wa-closed">The patient last wrote more than 24 hours ago, so WhatsApp only allows approved templates. Please call them instead.</p>'}
+      </section>
+      </div>
+      <div class="col side">
+      <section class="card">
+        <div class="card-head"><h2>${paused ? "Staff are handling this chat" : "The bot is answering"}</h2></div>
+        <p class="muted small" style="margin:0 0 12px">${paused ? "The bot stays quiet until you hand the chat back." : "Take over to reply yourself; the bot goes quiet."}</p>
+        <div class="actions" style="margin:0">${paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn sm primary") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn sm primary")}
+        ${nav.post(`/chat/${waId}/resolve`, "Mark issues done", "btn sm")}
+        <a class="btn sm" href="tel:+${esc(waId)}">${svg(ICON.phone, 15)}Call</a></div>
+      </section>
+      ${langCard}
+      </div></div>`, { href: nav.link(), label: "Dashboard" }, true), CHAT_SCRIPT));
   });
 
   const back = (res: Response, waId: string) => res.redirect(303, navFor(clinicOf(res), authOf(res)).link(`/chat/${waId}`));
@@ -641,24 +670,27 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const label = new Date(from).toLocaleString("en-IN", { timeZone: clinic.timezone, month: "long", year: "numeric" });
     // A month's estimate once a few days have passed; earlier it would swing too much.
     const projected = current && t - from >= 3 * 24 * HOUR ? c.total / elapsed : null;
-    const rows = c.lines.map((l) => `<tr><td><div class="name">${esc(l.label)}</div><div class="meta">${esc(l.detail)}</div></td><td class="amt">${l.inr ? inr(l.inr) : "₹0"}</td></tr>`).join("");
+    const biggest = Math.max(0.0001, ...c.lines.map((l) => l.inr));
+    const rows = c.lines.map((l) => `<li><div class="cost-row"><div class="grow"><div class="name">${esc(l.label)}</div><div class="meta">${esc(l.detail)}</div></div>
+      <div class="amt">${l.inr ? inr(l.inr) : "₹0"}<span>${c.total > 0 ? Math.round((l.inr / c.total) * 100) : 0}%</span></div></div>
+      <div class="share"><i style="width:${Math.round((l.inr / biggest) * 100)}%"></i></div></li>`).join("");
+    const tile = (icon: string, cls: string, value: string, labelText: string) =>
+      `<div class="tile"><span class="ic ${cls}">${svg(icon, 20)}</span><div><b>${value}</b><span>${labelText}</span></div></div>`;
     res.send(page(`Costs · ${clinic.name}`, shell(res, "Your running costs", `
-      <section class="card">
-        <div class="chips"><a class="chip" href="${nav.link(`/costs?month=${shift(month, -1)}`)}">← Earlier</a>
+      <div class="pagehead"><div><h1>Running costs</h1><div class="sub2">What ${esc(clinic.name)} costs you to run</div></div>
+        <nav class="chips" style="margin:0" aria-label="Month"><a class="chip" href="${nav.link(`/costs?month=${shift(month, -1)}`)}">← Earlier</a>
           <span class="chip on">${esc(label)}</span>
-          ${current ? "" : `<a class="chip" href="${nav.link(`/costs?month=${shift(month, 1)}`)}">Later →</a>`}</div>
-        <div class="kpis">
-          <div class="kpi"><div class="kpi-num">${inr(c.total)}</div><div class="kpi-label">${current ? "This month so far" : "Total"}</div></div>
-          <div class="kpi"><div class="kpi-num">${c.perBooking === null ? "–" : inr(c.perBooking)}</div><div class="kpi-label">Per booking (${c.bookings} ${c.bookings === 1 ? "booking" : "bookings"})</div></div>
-          ${projected === null ? "" : `<div class="kpi"><div class="kpi-num">${inr(projected)}</div><div class="kpi-label">Whole month, at this pace</div></div>`}
-        </div>
-      </section>
-      <section class="card"><div class="card-head"><h2>Where it goes</h2></div>
-        <table class="costs"><tbody>${rows}</tbody>
-          <tfoot><tr><td>Total</td><td class="amt">${inr(c.total)}</td></tr></tfoot></table></section>
+          ${current ? "" : `<a class="chip" href="${nav.link(`/costs?month=${shift(month, 1)}`)}">Later →</a>`}</nav></div>
+      <div class="tiles cost-tiles">
+        ${tile(ICON.rupee, "g", inr(c.total), current ? "This month so far" : "Total")}
+        ${tile(ICON.calendar, "b", c.perBooking === null ? "–" : inr(c.perBooking), `Per booking (${c.bookings} ${c.bookings === 1 ? "booking" : "bookings"})`)}
+        ${projected === null ? "" : tile(ICON.chart, "a", inr(projected), "Whole month, at this pace")}
+      </div>
+      <section class="card" style="margin-top:16px"><div class="card-head"><h2>Where it goes</h2></div>
+        <ul class="cost-list">${rows}</ul>
+        <div class="cost-total"><span>Total</span><span>${inr(c.total)}</span></div></section>
       <p class="muted small" style="margin:12px 4px">Estimates at public prices of ${esc(RATES.asOf)} (₹${config.usdToInr} to the dollar). Your real bills are on the Anthropic, Meta, Sarvam and Render dashboards.
-        ${c.rateNote ? esc(c.rateNote) : ""} Only you see this page; clinic staff do not.</p>`,
-      { href: nav.link(), label: "Dashboard" })));
+        ${c.rateNote ? esc(c.rateNote) : ""} Only you see this page; clinic staff do not.</p>`)));
   });
 
   // ---------- staff management (owners only) ----------
@@ -689,31 +721,38 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const clinic = clinicOf(res);
     const auth = authOf(res);
     const nav = navFor(clinic, auth);
-    const rows = listStaff(ctx.db, clinic.id).map((u) => `<li>
+    const people = listStaff(ctx.db, clinic.id);
+    const rows = people.map((u) => `<li class="person">
       <span class="avatar">${esc(initials(u.name))}</span>
-      <div class="grow"><div class="name">${esc(u.name)}${u.id === auth.user?.id ? ' <span class="muted">(you)</span>' : ""}</div>
-        <div class="meta">+${esc(u.phone)}</div>
-        <div class="meta"><span class="pill">${u.role === "owner" ? "Owner" : "Staff"}</span>
-          &nbsp;${u.password_hash ? '<span class="dot"></span>Active' : '<span class="dot wait"></span>Link not used yet'}</div>
+      <div class="grow"><div class="who"><span class="name">${esc(u.name)}</span>${u.id === auth.user?.id ? ' <span class="muted">(you)</span>' : ""}
+          <span class="pill ${u.role === "owner" ? "s-attended" : ""}">${u.role === "owner" ? "Owner" : "Staff"}</span></div>
+        <div class="meta" style="margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center"><span>${esc(showPhone(u.phone))}</span>
+          <span>${u.password_hash ? '<span class="dot"></span>Active' : '<span class="dot wait"></span>Link not used yet'}</span></div>
         <div class="actions">${nav.post(`/staff/${u.id}/link`, "New sign-in link", "btn sm")}
           ${u.id === auth.user?.id ? "" : nav.post(`/staff/${u.id}/remove`, "Remove", "btn sm danger")}</div></div></li>`).join("");
     const activity = recentActivity(ctx.db, clinic.id, 50).map((a) => `<li>
       <b>${esc(a.user_name ?? "Shared link")}</b> · ${esc(a.action)}${a.detail ? ` <span class="muted">${esc(a.detail)}</span>` : ""}
       <span class="when">${esc(fmtTime(clinic, a.created_at))}</span></li>`).join("");
     res.send(page(`Staff · ${clinic.name}`, shell(res, "Staff and sign-ins", `
+      <div class="pagehead"><div><h1>Staff and sign-ins</h1><div class="sub2">Who can open the ${esc(clinic.name)} dashboard</div></div></div>
       ${error ? `<p class="alert error" role="alert" style="margin-top:12px">${esc(error)}</p>` : ""}
-      <section class="card"><div class="card-head"><h2>People who can sign in<span class="count">${listStaff(ctx.db, clinic.id).length}</span></h2></div>
-        <ul class="list">${rows}</ul></section>
+      <div class="dash" style="margin-top:16px">
+      <div class="col">
+      <section class="card"><div class="card-head"><h2>People who can sign in<span class="count">${people.length}</span></h2></div>
+        <ul class="people">${rows}</ul></section>
+      <section class="card"><div class="card-head"><h2>Recent activity</h2></div>
+        ${activity ? `<div class="scrollbox"><ul class="timeline">${activity}</ul></div>` : '<p class="empty">Nothing yet.</p>'}</section>
+      </div>
+      <div class="col side">
       <section class="card"><div class="card-head"><h2>Add a person</h2></div>
+        <p class="muted small" style="margin:0">You get a one-time link to send them on WhatsApp. They choose their own password.</p>
         <form method="post" action="${nav.base}/staff">${nav.hidden()}
           <label for="name">Name</label><input type="text" id="name" name="name" required maxlength="60" placeholder="e.g. Asha">
           <label for="phone">Mobile number</label><input type="tel" id="phone" name="phone" inputmode="tel" required placeholder="98000 11111">
           <label for="role">Role</label><select id="role" name="role"><option value="staff">Staff: dashboard and chats</option><option value="owner">Owner: also manages sign-ins</option></select>
-          <p style="margin:16px 0 0"><button class="btn primary">Add and get sign-in link</button></p>
+          <p style="margin:16px 0 0"><button class="btn primary block">Add and get sign-in link</button></p>
         </form></section>
-      <section class="card"><div class="card-head"><h2>Recent activity</h2></div>
-        ${activity ? `<ul class="timeline">${activity}</ul>` : '<p class="empty">Nothing yet.</p>'}</section>`,
-      { href: nav.link(), label: "Dashboard" })));
+      </div></div>`, undefined, true)));
   };
 
   r.get("/:clinicId/staff", (_req, res) => staffPage(res));

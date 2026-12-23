@@ -17,7 +17,7 @@ import { afterCancel, rupees, waiveDeposit } from "./deposits.js";
 import { LANGUAGES, isLang, languageFor } from "./i18n.js";
 import { type Doctor, calendarIds, doctorLabel, doctorsOf, findDoctor, multiDoctor } from "./doctors.js";
 import { costSummary, inr, isOperator, RATES } from "./costs.js";
-import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
+import { addDays, dayLabel, friendly, localParts, localToUtc, weekdayOf } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -74,6 +74,21 @@ function backQuery(clinic: ClinicProfile, body: Record<string, unknown>): string
 }
 
 const actionLabel: Record<string, string> = { attended: "Came", no_show: "No-show", cancelled: "Cancel" };
+
+/** Small line icons (stroke follows the text colour). */
+const svg = (d: string, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  calendar: '<rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M3 9.5h18M8 3v3M16 3v3"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a1.9 1.9 0 0 0 3.4 0"/>',
+  rupee: '<path d="M6 4h12M6 9h12M14 20 7 13h2a4.5 4.5 0 0 0 0-9"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.6A8 8 0 1 1 21 12z"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+  stethoscope: '<path d="M6 3v6a4 4 0 0 0 8 0V3"/><path d="M10 13v2a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/>',
+};
 
 export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } = {}): express.Router {
   const r = express.Router({ mergeParams: true });
@@ -309,15 +324,23 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
   // ---------- shared page parts ----------
 
   /** Top bar, back link and the shared-link notice for every signed-in page. */
-  const shell = (res: Response, subtitle: string, body: string, back?: { href: string; label: string }) => {
+  const shell = (res: Response, subtitle: string, body: string, back?: { href: string; label: string }, wide = false) => {
     const clinic = clinicOf(res);
     const auth = authOf(res);
     const nav = navFor(clinic, auth);
+    // Tabs: the day view for everyone, Costs for operators, Staff for owners.
+    const here = res.req.path.replace(/\/+$/, "");
+    const tab = (path: string, label: string, icon: string, show = true) => {
+      if (!show) return "";
+      const on = path === "" ? here === `/${clinic.id}` : here.startsWith(`/${clinic.id}${path}`);
+      return `<a href="${nav.link(path)}"${on ? ' class="on" aria-current="page"' : ""}>${svg(icon, 16)}${label}</a>`;
+    };
+    const tabs = `<nav class="tabs" aria-label="Pages">${tab("", "Today", ICON.calendar)}${tab("/costs", "Costs", ICON.rupee, isOperator(auth.user?.phone))}${tab("/staff", "Staff", ICON.users, auth.user?.role === "owner")}</nav>`;
     const right = auth.user
       ? `<span class="avatar" title="${esc(auth.user.name)}">${esc(initials(auth.user.name))}</span><span class="name-label">${esc(auth.user.name)}</span>
-         ${isOperator(auth.user.phone) ? `<a href="${nav.link("/costs")}">Costs</a>` : ""}${auth.user.role === "owner" ? `<a href="${nav.link("/staff")}">Staff</a>` : ""}${nav.post("/logout", "Sign out", "")}`
+         ${nav.post("/logout", "Sign out", "")}`
       : "";
-    return `${topBar(clinic.name, subtitle, right)}<main>
+    return `${topBar(clinic.name, subtitle, right, auth.user ? tabs : "")}<main${wide ? ' class="wide"' : ""}>
       ${back ? `<a class="back" href="${back.href}">← ${esc(back.label)}</a>` : ""}
       ${auth.key ? `<p class="alert note" style="margin-top:12px">You are using the shared clinic link. Ask the owner to set up personal sign-ins, so the clinic can see who did what.</p>` : ""}
       ${body}</main>`;
@@ -395,12 +418,14 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     };
     const apptRows = appts.map((a) => {
       const [hm, ampm] = (friendly(a.date, a.time).split(", ").at(-1) ?? "").split(" ");
+      const look: Record<string, [string, string]> = { attended: ["btn sm ok", ICON.check], no_show: ["btn sm warn", ICON.x], cancelled: ["btn sm danger", ICON.x] };
       const buttons = (["attended", "no_show", "cancelled"] as const).filter((s) => s !== a.status)
-        .map((s) => nav.post(`/appointments/${a.id}/status`, actionLabel[s], s === "cancelled" ? "btn sm danger" : "btn sm",
+        .map((s) => nav.post(`/appointments/${a.id}/status`, `${svg(look[s][1], 15)}${actionLabel[s]}`, look[s][0],
           `<input type="hidden" name="status" value="${s}">${dayFields}`)).join("");
-      return `<li><div class="time">${esc(hm)}<span>${esc(ampm)}</span></div>
-        <div class="grow"><div class="name">${esc(a.patient_name)} ${statusPill(a.status)}${depositPill(a)}</div>
-          <div class="meta">${multi && !doctor ? `<b class="doc">${esc(doctorLabel(clinic, a.doctor_id))}</b> · ` : ""}<a href="${nav.link(`/chat/${a.wa_id}`)}">+${esc(a.wa_id)}</a>${a.reason ? ` · ${esc(a.reason)}` : ""}${reviewNote(a)}</div>
+      const doc = multi && !doctor ? `<span class="tag">${svg(ICON.stethoscope, 13)}${esc(doctorLabel(clinic, a.doctor_id))}</span>` : "";
+      return `<li class="appt st-${esc(a.status)}"><div class="when">${esc(hm)}<span>${esc(ampm)}</span></div>
+        <div class="grow"><div class="who"><span class="avatar">${esc(initials(a.patient_name))}</span><span class="name">${esc(a.patient_name)}</span> ${statusPill(a.status)}${depositPill(a)}</div>
+          <div class="meta" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${doc}<a class="tag" href="${nav.link(`/chat/${a.wa_id}`)}" style="text-decoration:none">${svg(ICON.chat, 13)}${esc(showPhone(a.wa_id))}</a>${a.reason ? `<span class="tag">${esc(a.reason)}</span>` : ""}${reviewNote(a).replace(/^ · /, "")}</div>
           ${followUpBlock(a)}
           <div class="actions">${buttons}${waiveButton(a)}</div></div></li>`;
     }).join("");
@@ -408,38 +433,57 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const confirmed = appts.filter((a) => a.status === "confirmed").length;
 
     const open = openHandovers(ctx.db, clinic.id);
-    const handovers = open.slice(0, 20).map((h) => `<li>
-      <div class="grow"><div>${kindPill(h.kind)}</div><div style="margin-top:4px">${esc(h.reason)}</div>
-        <div class="meta">+${esc(h.wa_id)} · ${esc(fmtTime(clinic, h.created_at))}</div></div>
-      <a class="btn sm primary" href="${nav.link(`/chat/${h.wa_id}`)}">Open chat</a></li>`).join("");
+    const handovers = open.slice(0, 20).map((h) => `<div class="hand">
+      <div class="grow"><div>${kindPill(h.kind)}</div><div style="margin-top:6px">${esc(h.reason)}</div>
+        <div class="meta">${esc(showPhone(h.wa_id))} · ${esc(fmtTime(clinic, h.created_at))}</div></div>
+      <a class="btn sm primary" href="${nav.link(`/chat/${h.wa_id}`)}">Open chat</a></div>`).join("");
 
-    const chats = recentChats(ctx.db, clinic.id, 25).map((c) => `<li>
+    const chats = recentChats(ctx.db, clinic.id, 25).map((c) => `<li><a href="${nav.link(`/chat/${c.wa_id}`)}">
       <span class="avatar">${esc(initials(c.name || c.wa_id.slice(-2)))}</span>
-      <div class="grow"><div class="name"><a href="${nav.link(`/chat/${c.wa_id}`)}" style="color:inherit;text-decoration:none">${esc(c.name || "+" + c.wa_id)}</a>
-        ${c.paused_until > t ? ' <span class="pill k-patient_request">Staff</span>' : ""}</div>
-        <div class="meta">${esc(c.last_body.slice(0, 90))}</div></div>
-      <span class="muted small" style="white-space:nowrap">${esc(fmtTime(clinic, c.last_at).split(", ").at(-1))}</span></li>`).join("");
+      <div class="grow"><div class="name">${esc(c.name || showPhone(c.wa_id))}${c.paused_until > t ? ' <span class="pill k-patient_request">Staff</span>' : ""}</div>
+        <div class="last">${esc(c.last_body.slice(0, 90))}</div></div>
+      <span class="t">${esc(fmtTime(clinic, c.last_at).split(", ").at(-1))}</span></a></li>`).join("");
 
-    res.send(page(`${clinic.name} dashboard`, shell(res, "Dashboard", `
+    // The week around the chosen day, Monday first, with each day's appointments (cancelled ones left out).
+    const monday = addDays(date, -((["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const).indexOf(weekdayOf(date))));
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(monday, i);
+      const list = d === date ? allAppts : appointmentsOn(ctx.db, clinic.id, d);
+      const n = (doctor ? list.filter(inCalendar(doctor)) : list).filter((a) => a.status !== "cancelled").length;
+      const [dow, dd] = dayLabel(d).split(" ");
+      const cls = ["wd", d === date ? "on" : "", d === today ? "today" : ""].filter(Boolean).join(" ");
+      return `<a class="${cls}" href="${nav.link(`?date=${d}${dq}`)}"${d === date ? ' aria-current="date"' : ""}><small>${esc(dow)}</small><b>${esc(dd)}</b><i class="${n ? "has" : ""}">${n}</i></a>`;
+    }).join("");
+    const empty = (icon: string, text: string) => `<div class="emptybox"><span class="ic">${svg(icon, 24)}</span>${text}</div>`;
+
+    res.send(page(`${clinic.name} dashboard`, shell(res, "Dashboard", `<div class="dash">
+      <div class="col">
       <section class="card">
-        <div class="daynav">
-          <a class="btn sm" href="${nav.link(`?date=${addDays(date, -1)}${dq}`)}" aria-label="Previous day">‹</a>
-          <div class="day">${esc(dayLabel(date))}<small>${date === today ? "Today" : `<a href="${nav.link(`?date=${today}${dq}`)}">Back to today</a>`}</small></div>
-          <a class="btn sm" href="${nav.link(`?date=${addDays(date, 1)}${dq}`)}" aria-label="Next day">›</a>
+        <div class="dayhead">
+          <div><h1>${esc(dayLabel(date))}</h1><div class="sub2">${date === today ? "Today" : `<a href="${nav.link(`?date=${today}${dq}`)}">Back to today</a>`}</div></div>
+          <div class="arrows">
+            <a class="iconbtn" href="${nav.link(`?date=${addDays(date, -1)}${dq}`)}" aria-label="Previous day">‹</a>
+            ${date === today ? "" : `<a class="todaybtn" href="${nav.link(`?date=${today}${dq}`)}">Today</a>`}
+            <a class="iconbtn" href="${nav.link(`?date=${addDays(date, 1)}${dq}`)}" aria-label="Next day">›</a>
+          </div>
         </div>
+        <nav class="week" aria-label="This week">${week}</nav>
         ${doctorChips}
-        <div class="stats">
-          <div class="stat"><b>${expected}</b><span>Expected</span></div>
-          <div class="stat"><b>${confirmed}</b><span>Confirmed</span></div>
-          <div class="stat"><b>${open.length}</b><span>Need attention</span></div>
+        <div class="tiles">
+          <div class="tile"><span class="ic g">${svg(ICON.calendar, 20)}</span><div><b>${expected}</b><span>Expected</span></div></div>
+          <div class="tile"><span class="ic b">${svg(ICON.checkCircle, 20)}</span><div><b>${confirmed}</b><span>Confirmed</span></div></div>
+          <div class="tile${open.length ? " alert-on" : ""}"><span class="ic ${open.length ? "r" : "a"}">${svg(ICON.bell, 20)}</span><div><b>${open.length}</b><span>Need attention</span></div></div>
         </div>
       </section>
       <section class="card"><div class="card-head"><h2>${doctor ? `${esc(doctor.name)}'s appointments` : "Appointments"}<span class="count">${appts.length}</span></h2></div>
-        ${apptRows ? `<ul class="list">${apptRows}</ul>` : '<p class="empty">No appointments on this day.</p>'}</section>
+        ${apptRows ? `<ul class="appts">${apptRows}</ul>` : empty(ICON.calendar, "No appointments on this day.")}</section>
+      </div>
+      <div class="col side">
       <section class="card"><div class="card-head"><h2>Needs attention<span class="count">${open.length}</span></h2></div>
-        ${handovers ? `<ul class="list">${handovers}</ul>` : '<p class="empty">Nothing pending. 🎉</p>'}</section>
+        ${handovers || empty(ICON.checkCircle, "Nothing pending. 🎉")}</section>
       <section class="card"><div class="card-head"><h2>Recent chats</h2></div>
-        ${chats ? `<ul class="list">${chats}</ul>` : '<p class="empty">No chats yet.</p>'}</section>`)));
+        ${chats ? `<ul class="chatlist">${chats}</ul>` : empty(ICON.chat, "No chats yet.")}</section>
+      </div></div>`, undefined, true)));
   });
 
   r.post("/:clinicId/appointments/:id/status", async (req, res) => {

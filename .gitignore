@@ -5,3 +5,6 @@ data/
 .env
 clinics/*.json
 !clinics/example-clinic.json
+
+# Local notes passed between AI coding tools
+/HANDOFF.md

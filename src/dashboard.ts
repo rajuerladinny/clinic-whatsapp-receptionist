@@ -16,7 +16,8 @@ import { followUpNote, planFollowUp } from "./followups.js";
 import { afterCancel, rupees, waiveDeposit } from "./deposits.js";
 import { LANGUAGES, isLang, languageFor } from "./i18n.js";
 import { type Doctor, calendarIds, doctorLabel, doctorsOf, findDoctor, multiDoctor } from "./doctors.js";
-import { addDays, dayLabel, friendly, localParts } from "./time.js";
+import { costSummary, inr, isOperator, RATES } from "./costs.js";
+import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -314,7 +315,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const nav = navFor(clinic, auth);
     const right = auth.user
       ? `<span class="avatar" title="${esc(auth.user.name)}">${esc(initials(auth.user.name))}</span><span class="name-label">${esc(auth.user.name)}</span>
-         ${auth.user.role === "owner" ? `<a href="${nav.link("/staff")}">Staff</a>` : ""}${nav.post("/logout", "Sign out", "")}`
+         ${isOperator(auth.user.phone) ? `<a href="${nav.link("/costs")}">Costs</a>` : ""}${auth.user.role === "owner" ? `<a href="${nav.link("/staff")}">Staff</a>` : ""}${nav.post("/logout", "Sign out", "")}`
       : "";
     return `${topBar(clinic.name, subtitle, right)}<main>
       ${back ? `<a class="back" href="${back.href}">← ${esc(back.label)}</a>` : ""}
@@ -568,6 +569,52 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       }
     }
     back(res, waId);
+  });
+
+  // ---------- costs (operators only: what this clinic costs you to run) ----------
+
+  r.get("/:clinicId/costs", (req, res) => {
+    const clinic = clinicOf(res);
+    const auth = authOf(res);
+    const nav = navFor(clinic, auth);
+    if (!isOperator(auth.user?.phone)) {
+      return void res.status(404).send(page("Not found", shell(res, "Costs", `<section class="card"><p class="empty">Page not found.</p></section>`, { href: nav.link(), label: "Dashboard" })));
+    }
+    const t = now();
+    const thisMonth = localParts(t, clinic.timezone).date.slice(0, 7);
+    const asked = String(req.query.month ?? "");
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) && asked <= thisMonth ? asked : thisMonth;
+    const shift = (m: string, by: number) => {
+      const [y, mo] = m.split("-").map(Number);
+      const d = new Date(Date.UTC(y, mo - 1 + by, 1));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    };
+    const from = localToUtc(`${month}-01`, "00:00", clinic.timezone);
+    const to = localToUtc(`${shift(month, 1)}-01`, "00:00", clinic.timezone);
+    const current = month === thisMonth;
+    const elapsed = current ? Math.max(0, Math.min(1, (t - from) / (to - from))) : 1;
+    const c = costSummary(ctx.db, clinic.id, from, Math.min(to, current ? t + 1 : to), elapsed);
+    const label = new Date(from).toLocaleString("en-IN", { timeZone: clinic.timezone, month: "long", year: "numeric" });
+    // A month's estimate once a few days have passed; earlier it would swing too much.
+    const projected = current && t - from >= 3 * 24 * HOUR ? c.total / elapsed : null;
+    const rows = c.lines.map((l) => `<tr><td><div class="name">${esc(l.label)}</div><div class="meta">${esc(l.detail)}</div></td><td class="amt">${l.inr ? inr(l.inr) : "₹0"}</td></tr>`).join("");
+    res.send(page(`Costs · ${clinic.name}`, shell(res, "Your running costs", `
+      <section class="card">
+        <div class="chips"><a class="chip" href="${nav.link(`/costs?month=${shift(month, -1)}`)}">← Earlier</a>
+          <span class="chip on">${esc(label)}</span>
+          ${current ? "" : `<a class="chip" href="${nav.link(`/costs?month=${shift(month, 1)}`)}">Later →</a>`}</div>
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-num">${inr(c.total)}</div><div class="kpi-label">${current ? "This month so far" : "Total"}</div></div>
+          <div class="kpi"><div class="kpi-num">${c.perBooking === null ? "–" : inr(c.perBooking)}</div><div class="kpi-label">Per booking (${c.bookings} ${c.bookings === 1 ? "booking" : "bookings"})</div></div>
+          ${projected === null ? "" : `<div class="kpi"><div class="kpi-num">${inr(projected)}</div><div class="kpi-label">Whole month, at this pace</div></div>`}
+        </div>
+      </section>
+      <section class="card"><div class="card-head"><h2>Where it goes</h2></div>
+        <table class="costs"><tbody>${rows}</tbody>
+          <tfoot><tr><td>Total</td><td class="amt">${inr(c.total)}</td></tr></tfoot></table></section>
+      <p class="muted small" style="margin:12px 4px">Estimates at public prices of ${esc(RATES.asOf)} (₹${config.usdToInr} to the dollar). Your real bills are on the Anthropic, Meta, Sarvam and Render dashboards.
+        ${c.rateNote ? esc(c.rateNote) : ""} Only you see this page; clinic staff do not.</p>`,
+      { href: nav.link(), label: "Dashboard" })));
   });
 
   // ---------- staff management (owners only) ----------

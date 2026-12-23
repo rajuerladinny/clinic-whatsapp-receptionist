@@ -190,6 +190,14 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE INDEX IF NOT EXISTS payments_appointment ON payments (appointment_id);
 CREATE INDEX IF NOT EXISTS payments_status ON payments (status, hold_until);
 CREATE UNIQUE INDEX IF NOT EXISTS payments_link ON payments (link_id);
+CREATE TABLE IF NOT EXISTS usage (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  amount REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS usage_clinic ON usage (clinic_id, at);
 CREATE TABLE IF NOT EXISTS summaries_sent (
   clinic_id TEXT NOT NULL,
   date TEXT NOT NULL,

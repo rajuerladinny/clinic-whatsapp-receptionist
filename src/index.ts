@@ -6,13 +6,15 @@ import { startScheduler } from "./scheduler.js";
 import { createServer } from "./server.js";
 import { backupConfigFrom, backupConfigProblems, runBackupIfDue } from "./backup.js";
 import { RazorpayGateway } from "./razorpay.js";
+import { MeteredSender } from "./costs.js";
 import { SarvamTranscriber } from "./voice.js";
 import { CloudApiSender, OutboxSender } from "./whatsapp.js";
 
 const db = openDb(config.databasePath);
 const ctx: AppCtx = {
   db,
-  sender: isWhatsAppLive() ? new CloudApiSender() : new OutboxSender(),
+  // Live messages are counted for the Costs page; demo messages cost nothing.
+  sender: isWhatsAppLive() ? new MeteredSender(new CloudApiSender(), db) : new OutboxSender(),
   ai: makeAnthropicClient(),
   payments: new RazorpayGateway(),
   transcriber: config.sarvamApiKey

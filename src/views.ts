@@ -58,6 +58,15 @@ form.inline{display:inline}
 .daynav{display:flex;align-items:center;gap:8px}
 .daynav .day{flex:1;text-align:center;font-weight:700}
 .daynav .day small{display:block;font-weight:500;color:var(--muted);font-size:12px}
+.kpis{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.kpi{flex:1 1 140px;border:1px solid var(--line,#dfe4e2);border-radius:12px;padding:12px}
+.kpi-num{font-size:24px;font-weight:700;color:var(--brand,#0b7250)}
+.kpi-label{font-size:13px;color:var(--muted)}
+table.costs{width:100%;border-collapse:collapse}
+table.costs td{padding:10px 0;border-top:1px solid var(--line,#dfe4e2);vertical-align:top}
+table.costs tr:first-child td{border-top:0}
+table.costs td.amt{text-align:right;white-space:nowrap;font-weight:600;padding-left:12px}
+table.costs tfoot td{border-top:2px solid var(--ink,#1b2b26);font-weight:700}
 .chips{display:flex;gap:6px;overflow-x:auto;margin:12px -2px 0;padding:2px;scrollbar-width:none}
 .chip{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:5px 12px;border-radius:999px;border:1px solid var(--line,#dfe4e2);background:#fff;color:inherit;text-decoration:none;font-size:13px;font-weight:600}
 .chip span{font-weight:500;color:var(--muted)}

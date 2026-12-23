@@ -11,6 +11,7 @@ import {
 import { friendly } from "./time.js";
 import { afterCancel, sendDepositLinks } from "./deposits.js";
 import type { PaymentGateway } from "./razorpay.js";
+import { audioSeconds, recordUsage } from "./costs.js";
 import { type Transcriber, VOICE_PREFIX } from "./voice.js";
 import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
 
@@ -204,6 +205,8 @@ async function transcribeVoiceNote(
   try {
     const media = await ctx.sender.downloadMedia(clinic, mediaId);
     const { text, language } = await ctx.transcriber.transcribe(media.data, media.mimeType || mimeType);
+    recordUsage(ctx.db, clinic.id, "voice_notes", 1, now);
+    recordUsage(ctx.db, clinic.id, "voice_seconds", audioSeconds(media.data), now);
     return text ? { text: text.slice(0, 2000), language } : undefined;
   } catch (err) {
     ctx.log?.(`Voice note could not be transcribed for ${clinic.id}:${waId}`, err);

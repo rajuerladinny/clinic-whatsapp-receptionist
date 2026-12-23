@@ -5,6 +5,7 @@ import { dashboardRouter, esc } from "./dashboard.js";
 import { clinicById } from "./db.js";
 import { demoPage } from "./demo.js";
 import { deletionPage, privacyPage, type PolicyFacts } from "./privacy.js";
+import { homePage } from "./site.js";
 import { lastBackupStatus } from "./backup.js";
 import { depositsOn, handlePaid } from "./deposits.js";
 import { type AppCtx, handleEvent } from "./handler.js";
@@ -100,8 +101,13 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
 
   if (opts.demo ?? config.demoMode) mountDemo(app, ctx);
 
+  // Public homepage for the product. Business details come from settings, not the code.
   app.get("/", (_req, res) => {
-    res.type("text").send("Clinic WhatsApp receptionist is running.");
+    res.send(homePage({
+      productName: config.productName, businessName: config.operatorName,
+      businessAddress: config.businessAddress, businessPhone: config.businessPhone,
+      contactEmail: config.contactEmail || config.privacyEmail, demoClinicId: config.siteDemoClinic,
+    }));
   });
   return app;
 }

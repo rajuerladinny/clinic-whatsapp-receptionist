@@ -49,6 +49,7 @@ clinic-whatsapp-receptionist/
 | `src/index.ts` | Starts the server and the scheduler |
 | `src/config.ts` | Environment variables |
 | `src/server.ts` | Routes: `/webhook`, `/payments/razorpay/<clinic>`, `/dashboard`, `/demo`, `/privacy`, `/data-deletion`, `/health` |
+| `src/site.ts` | Public homepage at `/` (product name, features, business contact details from settings) |
 | `src/privacy.ts` | Public privacy policy and data deletion pages, written from what the code stores |
 | `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), media download, signature check, webhook parsing (messages, staff echoes, failed deliveries) |
 | `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, password-reset codes sent on WhatsApp, sessions, wrong-password limits, activity log |

@@ -189,7 +189,7 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 - Clinics with several doctors: each doctor has their own calendar (hours, visit length, leave days); the receptionist asks which doctor or suggests one by speciality, reminders name the doctor, and the day view can show one doctor's day
 - Staff sign-ins: owners add and remove people from the **Staff** page and send each one a sign-in link on WhatsApp; Forgot password? sends a reset code to the staff member's WhatsApp; activity log of who did what
 - Many clinics in one app; each clinic is matched by its WhatsApp phone number ID
-- Demo page that never sends real messages
+- Demo page for sales visits that looks like a WhatsApp chat on a phone (bold text, timestamps, typing indicator, free times as tappable pills) and never sends real messages
 
 ## Run the demo
 

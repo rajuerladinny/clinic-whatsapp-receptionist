@@ -58,6 +58,7 @@ clinic-whatsapp-receptionist/
 | `src/scheduler.ts` | Reminders, Google review requests and nightly summary; calls the follow-ups |
 | `src/followups.ts` | Follow-up reminders: choosing the rule, planning when a visit is marked Came, sending on the due day |
 | `src/dashboard.ts` | Staff web pages |
+| `src/demo.ts` | Demo chat page for sales visits, styled like WhatsApp on a phone: WhatsApp formatting, timestamps, typing indicator, free times as tappable pills |
 | `src/db.ts` | SQLite schema and queries |
 | `src/clinic.ts` | Clinic file format |
 | `src/time.ts` | Clinic-local dates and times |

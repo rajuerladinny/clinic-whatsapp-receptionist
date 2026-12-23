@@ -153,7 +153,7 @@ describe("dashboard with several doctors", () => {
     const all = await b.get(`/dashboard/${s.clinic.id}?date=2026-12-17&k=${k}`);
     expect(all.html).toContain("Amit");
     expect(all.html).toContain("Neha");
-    expect(all.html).toContain(`<b class="doc">Dr. Arjun Rao</b>`);
+    expect(all.html).toMatch(/<span class="tag"><svg[^>]*>.*?<\/svg>Dr. Arjun Rao<\/span>/);
     expect(all.html).toMatch(/class="chip on"[^>]*>All<span>2<\/span>/);
 
     const arjun = await b.get(`/dashboard/${s.clinic.id}?date=2026-12-17&doctor=arjun&k=${k}`);

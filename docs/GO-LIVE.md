@@ -32,6 +32,15 @@ checks most of them for you.
    preflight checks the approved versions match.
 6. **Billing.** Add a payment method in Meta (an Indian one, so billing is in rupees).
    Templates to patients cost money outside the 24-hour chat window; replies inside it are free.
+7. **Publish the app.** An unpublished app gets no real messages, not even from you. In App
+   settings > Basic, set the Privacy Policy URL to `https://<your-app>/privacy` and the user
+   data deletion URL to `https://<your-app>/data-deletion` (set `OPERATOR_NAME` and
+   `PRIVACY_EMAIL` first), add an app icon and a category, then publish from the Publish page.
+   Read both pages first: they are published in your name.
+
+**Data deletion requests.** Run `npm run delete-patient -- <clinic-id> <number>` in Render's
+Shell to see what is stored, then again with `--yes` to delete it. The pages promise this
+within 30 days; backups age out after `BACKUP_KEEP` days.
 
 ## 3. Server settings (Render > Environment)
 
@@ -44,6 +53,8 @@ Add these on Render. Don't paste them in chat or commit them to the repository.
 | `WHATSAPP_VERIFY_TOKEN` | a long random word (Render can generate it) |
 | `ANTHROPIC_API_KEY` | your Claude key |
 | `PUBLIC_BASE_URL` | `https://<your-app>.onrender.com` |
+| `OPERATOR_NAME` | your business name, shown on the privacy pages |
+| `PRIVACY_EMAIL` | an email you read, for privacy questions and deletion requests |
 | `SARVAM_API_KEY` | your Sarvam AI key (sign up at sarvam.ai), so voice notes are understood. Optional |
 | `OPERATOR_PHONES` | your own mobile with country code (e.g. `919800011111`), so the dashboard shows you a **Costs** page. Clinic staff never see it |
 | `DEMO_MODE` | `false` once a real clinic is live (it keeps `/demo` public) |

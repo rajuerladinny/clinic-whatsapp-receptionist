@@ -49,6 +49,9 @@ const results: CheckResult[] = await runPreflight(
 );
 
 if (signIns) results.push(signIns);
+results.push(config.operatorName && config.privacyEmail
+  ? { level: "ok", name: "Privacy pages", detail: `${config.publicBaseUrl}/privacy and /data-deletion name ${config.operatorName}` }
+  : { level: "warn", name: "Privacy pages", detail: "set OPERATOR_NAME and PRIVACY_EMAIL on Render, so /privacy and /data-deletion say who runs the service and where to write. Meta needs these pages to publish the app." });
 
 if (sendTest) {
   try {

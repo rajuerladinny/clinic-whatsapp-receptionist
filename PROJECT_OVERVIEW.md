@@ -32,6 +32,7 @@ clinic-whatsapp-receptionist/
 ├── scripts/add-clinic.ts # Add or update a clinic from a JSON file
 ├── scripts/preflight.ts  # Go-live checks for one clinic (docs/GO-LIVE.md)
 ├── scripts/add-staff.ts  # Create a dashboard sign-in and print its one-time link
+├── scripts/delete-patient.ts  # Delete one patient's data at a clinic (data deletion requests)
 ├── scripts/backup.ts     # Take a backup now (npm run backup)
 ├── scripts/restore-backup.ts # Turn a backup back into a checked database file
 ├── clinics/              # Clinic files (only the example is committed)
@@ -47,7 +48,8 @@ clinic-whatsapp-receptionist/
 |---|---|
 | `src/index.ts` | Starts the server and the scheduler |
 | `src/config.ts` | Environment variables |
-| `src/server.ts` | Routes: `/webhook`, `/payments/razorpay/<clinic>`, `/dashboard`, `/demo`, `/health` |
+| `src/server.ts` | Routes: `/webhook`, `/payments/razorpay/<clinic>`, `/dashboard`, `/demo`, `/privacy`, `/data-deletion`, `/health` |
+| `src/privacy.ts` | Public privacy policy and data deletion pages, written from what the code stores |
 | `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), media download, signature check, webhook parsing (messages, staff echoes, failed deliveries) |
 | `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, password-reset codes sent on WhatsApp, sessions, wrong-password limits, activity log |
 | `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |

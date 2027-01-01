@@ -2,15 +2,26 @@
 
 Last updated: 1 January 2027
 
-**Pilot status** · PRs #21–23 added booking fixes, host controls and recovery. The last hosting update
-reported Render suspended. An active replacement host and end-to-end WhatsApp delivery
-remain unverified. Follow the [Milestone 2 host checklist](HOST-CUTOVER.md) before activation.
+## Milestone tracker
+
+The application is still in development. Live two-way WhatsApp delivery and the active production host remain unverified. Automated tests use fictional patients and simulated services.
+
+| Milestone | Work delivered | Remaining evidence |
+| --- | --- | --- |
+| 1A · WhatsApp activation | Setup guidance and preflight checks | Verify the business account, billing and template approvals. Send and receive from a controlled phone. |
+| 1B · Three booking fixes | [#21](https://github.com/rajuerladinny/clinic-whatsapp-receptionist/pull/21) merged. Strict dates, same-day moves and reminder retries have regression tests. | Engineering checks passed. |
+| 2 · Prepare one host | [#22](https://github.com/rajuerladinny/clinic-whatsapp-receptionist/pull/22) merged. Standby mode, scheduler lock, demo isolation, privacy settings and restore checks. | Verify the [active host and cutover](HOST-CUTOVER.md), staff sign-ins, backup and recovery. |
+| 3 · Prove recovery | [#23](https://github.com/rajuerladinny/clinic-whatsapp-receptionist/pull/23) merged. Durable inbox, queued alerts, duplicate protection and urgent fallback. | Run the [recovery drill](GO-LIVE.md#recovery-drill) with clinic staff. |
+| 4 · Rehearse on phones | [#24](https://github.com/rajuerladinny/clinic-whatsapp-receptionist/pull/24) merged. Rehearsal dashboard, language checklists, test history and offline suite. | Record the [device checks](GO-LIVE.md#phone-rehearsal) in each launch language with consenting testers. |
+| 5 · Supervised pilot | Owner start, staff pause, incident tracking, daily scorecard and sign-off controls implemented on the pilot branch. | Obtain clinic approval, run the [14-day supervised pilot](GO-LIVE.md#supervised-pilot), review each day and resolve all critical issues before sign-off. |
+
+The last recorded hosting update reported Render suspended. Recheck the account and host before scheduling live tests.
 
 ---
 
 ## 1. Where it is blocked
 
-WhatsApp Manager shows **"Account Restricted: before you can begin messaging, you will need to
+The last recorded WhatsApp Manager status was **"Account Restricted: before you can begin messaging, you will need to
 verify your business."**
 
 - A "Hi" sent from a phone to the Meta test number does not reach the server. The first test send
@@ -60,8 +71,9 @@ verify your business."**
 | #21 | Strict dates, transactional appointment moves and reminder retries |
 | #22 | Standby mode, scheduler lock, demo isolation and restore verification |
 | #23 | Durable inbox and alerts, payment recovery and urgent routing |
+| #24 | Per-language phone rehearsal dashboard, preflight evidence and owner history export |
 
-PR #23 passed typechecking and 250 tests with simulated services. The [Milestone 4 rehearsal](GO-LIVE.md#phone-rehearsal) still requires controlled devices and clinic review.
+PR #24 passed typechecking and 268 tests with simulated services. The [Milestone 4 rehearsal](GO-LIVE.md#phone-rehearsal) still requires controlled devices and clinic review.
 
 ### Earlier Render setup, before suspension
 

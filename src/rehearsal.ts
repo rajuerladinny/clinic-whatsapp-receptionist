@@ -100,6 +100,11 @@ export function recordAttempt(db: Db, clinic: ClinicProfile, user: StaffUser, se
     if (String(status.get(lang, step)?.id ?? 0) !== previous) return 409;
     db.prepare(`INSERT INTO rehearsal_attempts (run_id, language, step, result, staff_id, recorded_at)
       VALUES (?, ?, ?, ?, ?, ?)`).run(status.run.id, lang, step, result, user.id, now);
+    // A failed retest during a pilot requires an explicit owner resume, even after a later pass.
+    if (result !== "pass") {
+      db.prepare("UPDATE pilots SET state = 'paused', revision = revision + 1 WHERE clinic_id = ? AND state = 'active'")
+        .run(clinic.id);
+    }
     logActivity(db, clinic.id, user.id, "Recorded phone rehearsal", `#${run} · ${lang} · ${step} · ${result}`, now);
     return 303;
   }).immediate();

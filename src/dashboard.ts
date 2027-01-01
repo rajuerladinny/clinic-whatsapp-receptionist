@@ -1,3 +1,5 @@
+import { pilotView } from "./pilot-view.js";
+import { pilotAction, pilotFor, pilotMode, pilotProfile } from "./pilot.js";
 import { recordAttempt, rehearsalReport } from "./rehearsal.js";
 import { rehearsalView } from "./rehearsal-view.js";
 import { alertProblems } from "./notifications.js";
@@ -345,15 +347,19 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       const on = path === "" ? here === `/${clinic.id}` : here.startsWith(`/${clinic.id}${path}`);
       return `<a href="${nav.link(path)}"${on ? ' class="on" aria-current="page"' : ""}>${svg(icon, 16)}${label}</a>`;
     };
-    const tabs = `<nav class="tabs" aria-label="Pages">${tab("", "Today", ICON.calendar)}${tab("/rehearsal", "Rehearsal", ICON.checkCircle)}${tab("/costs", "Costs", ICON.rupee, isOperator(auth.user?.phone))}${tab("/staff", "Staff", ICON.users, auth.user?.role === "owner")}</nav>`;
+    const tabs = `<nav class="tabs" aria-label="Pages">${tab("", "Today", ICON.calendar)}${tab("/rehearsal", "Rehearsal", ICON.checkCircle)}${tab("/pilot", "Pilot", ICON.chart)}${tab("/costs", "Costs", ICON.rupee, isOperator(auth.user?.phone))}${tab("/staff", "Staff", ICON.users, auth.user?.role === "owner")}</nav>`;
     const right = auth.user
       ? `<span class="avatar" title="${esc(auth.user.name)}">${esc(initials(auth.user.name))}</span><span class="name-label">${esc(auth.user.name)}</span>
          ${nav.post("/logout", "Sign out", "")}`
       : "";
+    const mode = pilotMode(ctx.db, clinic, now());
+    const banner = mode.pilot && auth.user ? `<div class="alert ${mode.manual ? "note" : "ok"}">
+      <a href="${nav.link("/pilot")}">Supervised pilot</a> · ${mode.manual ? "Staff handling · routine automation off" :
+      nav.post("/pilot", "Pause automation", "btn danger", '<input type="hidden" name="action" value="pause">')}</div>` : "";
     return `${topBar(clinic.name, subtitle, right, auth.user ? tabs : "")}<main${wide ? ' class="wide"' : ""}>
       ${back ? `<a class="back" href="${back.href}">← ${esc(back.label)}</a>` : ""}
       ${auth.key ? `<p class="alert note" style="margin-top:12px">You are using the shared clinic link. Ask the owner to set up personal sign-ins, so the clinic can see who did what.</p>` : ""}
-      ${body}</main>`;
+      ${banner}${body}</main>`;
   };
   const fmtTime = (clinic: ClinicProfile, ms: number) =>
     new Date(ms).toLocaleString("en-IN", { timeZone: clinic.timezone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -388,10 +394,35 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     res.attachment("phone-rehearsal.json").json(rehearsalReport(ctx.db, clinic, config));
   });
 
+  r.use("/:clinicId/pilot", (_req, res, next) => {
+    if (!authOf(res).user) return void res.status(403).send("A personal sign-in is required.");
+    next();
+  });
+
+  r.get("/:clinicId/pilot", (req, res) => {
+    const auth = authOf(res);
+    const body = pilotView(ctx.db, clinicOf(res), auth.user!, auth.csrf, now(), req.query.day);
+    res.send(page("Supervised pilot", shell(res, "Supervised pilot", body)));
+  });
+
+  r.post("/:clinicId/pilot", (req, res) => {
+    const clinic = clinicOf(res);
+    const status = pilotAction(ctx.db, clinic, authOf(res).user!, req.body, now());
+    const base = `/dashboard/${clinic.id}/pilot`;
+    if (status !== 303) {
+      const error = status === 403 ? "Owner permission required." : status === 409
+        ? "The pilot changed or a required check is incomplete." : "Invalid pilot entry.";
+      return void res.status(status).send(page("Pilot", shell(res, "Supervised pilot",
+        `<p class="alert error">${error} <a href="${base}">Refresh pilot</a></p>`)));
+    }
+    res.redirect(303, req.body.action === "review" ? `${base}?day=${req.body.day}` : base);
+  });
+
   // ---------- day view ----------
 
   r.get("/:clinicId", (req, res) => {
-    const clinic = clinicOf(res);
+    const original = clinicOf(res);
+    const clinic = pilotFor(ctx.db, original.id) ? pilotProfile(original) : original;
     const nav = navFor(clinic, authOf(res));
     const t = now();
     const today = localParts(t, clinic.timezone).date;
@@ -561,7 +592,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     if (appt && appt.clinic_id === clinic.id && ["attended", "no_show", "cancelled", "confirmed", "booked"].includes(status)) {
       setAppointmentStatus(ctx.db, appt.id, status);
       log(res, `Marked ${actionLabel[status] ?? status}`, `#${appt.id} ${appt.patient_name}, ${friendly(appt.date, appt.time)}`);
-      if (status === "attended") planFollowUp(ctx, clinic, appt, now());
+      if (status === "attended" && !pilotFor(ctx.db, clinic.id)) planFollowUp(ctx, clinic, appt, now());
       else cancelFollowUp(ctx.db, appt.id, now());
       if (status === "cancelled") await afterCancel(ctx, clinic, appt.id, now());
     }
@@ -583,7 +614,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const nav = navFor(clinic, authOf(res));
     const appt = getAppointment(ctx.db, Number(req.params.id));
     const rule = String(req.body.rule ?? "");
-    const known = rule === "none" || clinic.followUps.rules.some((r) => r.name === rule);
+    const known = !pilotFor(ctx.db, clinic.id) && (rule === "none" || clinic.followUps.rules.some((r) => r.name === rule));
     if (appt && appt.clinic_id === clinic.id && appt.status === "attended" && known) {
       const fu = planFollowUp(ctx, clinic, appt, now(), rule);
       log(res, fu ? `Set follow-up: ${fu.rule_name}` : "Removed follow-up", `#${appt.id} ${appt.patient_name}${fu ? `, due ${fu.due_date}` : ""}`);
@@ -600,7 +631,8 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const patient = getPatient(ctx.db, clinic.id, waId);
     if (!patient) return void res.status(404).send(page("Not found", shell(res, "Chat", '<section class="card"><p class="empty">No such chat.</p></section>', { href: nav.link(), label: "Dashboard" })));
     const t = now();
-    const paused = patient.paused_until > t;
+    const manual = pilotMode(ctx.db, clinic, t).manual;
+    const paused = manual || patient.paused_until > t;
     const windowOpen = t - patient.last_inbound_at < 24 * HOUR;
     const who = { patient: "", bot: "Receptionist", staff: "Clinic staff", system: "" } as const;
     const dayOf = (ms: number) => localParts(ms, clinic.timezone).date;
@@ -638,8 +670,8 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       <div class="col side">
       <section class="card">
         <div class="card-head"><h2>${paused ? "Staff are handling this chat" : "The bot is answering"}</h2></div>
-        <p class="muted small" style="margin:0 0 12px">${paused ? "The bot stays quiet until you hand the chat back." : "Take over to reply yourself; the bot goes quiet."}</p>
-        <div class="actions" style="margin:0">${paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn sm primary") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn sm primary")}
+        <p class="muted small" style="margin:0 0 12px">${manual ? "Routine automation is off for the clinic. Review the pilot before resuming." : paused ? "The bot stays quiet until you hand the chat back." : "Take over to reply yourself."}</p>
+        <div class="actions" style="margin:0">${manual ? "" : paused ? nav.post(`/chat/${waId}/release`, "Hand back to bot", "btn sm primary") : nav.post(`/chat/${waId}/takeover`, "Take over chat", "btn sm primary")}
         ${nav.post(`/chat/${waId}/resolve`, "Mark issues done", "btn sm")}
         <a class="btn sm" href="tel:+${esc(waId)}">${svg(ICON.phone, 15)}Call</a></div>
       </section>

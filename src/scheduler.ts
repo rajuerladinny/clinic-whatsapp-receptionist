@@ -1,3 +1,4 @@
+import { pilotFor, pilotMode } from "./pilot.js";
 import { doctorLabel } from "./doctors.js";
 import { type Lang, languageFor, messages, templateLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
@@ -65,7 +66,7 @@ async function runTick(ctx: AppCtx, now: number) {
       await sendReminder(ctx, clinic, appt, "evening", now);
     } else if (appt.date === local.date) {
       // Never send yesterday's reminder late. Escalate if the retry window closed during downtime.
-      if (appt.evening_reminder_state === "retrying") recordReminderResult(ctx.db, appt, "evening", "failed", false);
+      if (appt.evening_reminder_state === "retrying") recordReminderResult(ctx.db, appt, "evening", "failed", false, now);
       if (appt.evening_reminder_state === "pending") recordReminderResult(ctx.db, appt, "evening", "skipped");
     }
     if (appt.start_at - now <= 2 * HOUR) {
@@ -75,14 +76,14 @@ async function runTick(ctx: AppCtx, now: number) {
 
   for (const appt of attendedWithoutReview(ctx.db, now - REVIEW_MAX_AGE_MS, now)) {
     const clinic = clinics.get(appt.clinic_id);
-    if (clinic) await maybeAskForReview(ctx, clinic, appt, now);
+    if (clinic && !pilotFor(ctx.db, clinic.id)) await maybeAskForReview(ctx, clinic, appt, now);
   }
 
   await runFollowUps(ctx, clinics, now);
 
   for (const clinic of clinics.values()) {
     const local = localParts(now, clinic.timezone);
-    if (local.hour >= clinic.dailySummaryHour) {
+    if (!pilotFor(ctx.db, clinic.id) && local.hour >= clinic.dailySummaryHour) {
       await sendDailySummary(ctx, clinic, local.date, now);
     }
   }
@@ -96,6 +97,14 @@ async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointmen
       (current.status !== "booked" && current.status !== "confirmed")) return;
   const state = current[`${which}_reminder_state`];
   if (state !== "pending" && state !== "retrying") return;
+  const { pilot, manual } = pilotMode(ctx.db, clinic, now);
+  const key = [clinic.id, appt.id, appt.schedule_version, which] as const;
+  if (pilot && now >= pilot.started_at && now < pilot.ends_at) {
+    ctx.db.prepare(`INSERT OR IGNORE INTO pilot_reminders
+      (clinic_id, appointment_id, version, kind, due_at) VALUES (?, ?, ?, ?, ?)`).run(...key, now);
+  }
+  if (manual) return;
+  const match = "WHERE clinic_id = ? AND appointment_id = ? AND version = ? AND kind = ?";
   const ref = appt.schedule_version ? `${appt.id}:${appt.schedule_version}` : String(appt.id);
   const when = friendly(appt.date, appt.time);
   // With several doctors, say whose appointment it is (inside the clinic value, so the approved template still fits).
@@ -105,29 +114,40 @@ async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointmen
   const lang = languageFor(clinic.languages, patient?.language);
   const m = messages(lang);
   const text = m.reminder(appt.patient_name, where, when, which === "short");
+  let providerId: string | void;
+  if (pilot) ctx.db.prepare("UPDATE pilot_reminders SET sending = 1 " + match).run(...key);
   try {
     if (patient && now - patient.last_inbound_at < SERVICE_WINDOW_MS) {
       // Chat window is open: free-form buttons, no template charge.
-      await ctx.sender.sendButtons(clinic, appt.wa_id, text, [
+      providerId = await ctx.sender.sendButtons(clinic, appt.wa_id, text, [
         { id: `CONFIRM:${ref}`, title: m.button("confirm") },
         { id: `RESCHEDULE:${ref}`, title: m.button("reschedule") },
       ]);
     } else {
-      await ctx.sender.sendTemplate(
+      providerId = await ctx.sender.sendTemplate(
         clinic, appt.wa_id, clinic.templates.reminder,
         [appt.patient_name, where, when],
         [`CONFIRM:${ref}`, `RESCHEDULE:${ref}`], templateLanguage(clinic.templates, lang),
       );
     }
   } catch (err) {
+    if (pilot) ctx.db.prepare("UPDATE pilot_reminders SET sending = 0 " + match).run(...key);
     const deadline = which === "short" ? appt.start_at : localToUtc(appt.date, "00:00", clinic.timezone);
     const result = failureState(err, current[`${which}_reminder_failures`], now, deadline);
-    recordReminderResult(ctx.db, appt, which, result);
+    recordReminderResult(ctx.db, appt, which, result, true, now);
     ctx.log?.(`Reminder failed for appointment ${appt.id}`, err);
     return;
   }
   // Provider acceptance is distinct from delivery. A later chat-log error must not cause a resend.
-  recordReminderResult(ctx.db, appt, which, "accepted");
+  ctx.db.transaction(() => {
+    recordReminderResult(ctx.db, appt, which, "accepted");
+    if (pilot) {
+      const delivered = providerId && ctx.db.prepare("SELECT 1 FROM inbox WHERE clinic_id = ? AND event_id = ?")
+        .get(clinic.id, "delivered:" + providerId);
+      ctx.db.prepare("UPDATE pilot_reminders SET sending = 0, accepted = 1, provider_id = ?, delivered = ? " + match)
+        .run(providerId || null, Number(!!delivered), ...key);
+    }
+  })();
   addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
 }
 

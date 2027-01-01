@@ -67,7 +67,8 @@ clinic-whatsapp-receptionist/
 | `src/doctors.ts` | One calendar per doctor: each doctor's hours, visit length and leave days (a one-doctor clinic is one calendar built from the clinic's settings) |
 | `src/scheduler.ts` | Reminders, Google review requests and nightly summary; calls the follow-ups |
 | `src/followups.ts` | Follow-up reminders: choosing the rule, planning when a visit is marked Came, sending on the due day |
-| `src/dashboard.ts` | Staff web pages and authenticated rehearsal routes |
+| `src/dashboard.ts` | Staff web pages and authenticated rehearsal and pilot routes |
+| `src/pilot.ts` and `src/pilot-view.ts` | Supervised pilot controls, staff handling, daily review, scorecard and sign-off |
 | `src/rehearsal.ts` and `src/rehearsal-view.ts` | Per-language phone checklist, results, retests and owner export |
 | `src/demo.ts` | Demo chat page for sales visits, styled like WhatsApp on a phone: WhatsApp formatting, timestamps, typing indicator, free times as tappable pills |
 | `src/db.ts` | SQLite schema and queries |
@@ -93,6 +94,8 @@ clinic-whatsapp-receptionist/
 | `inbox` | Events per clinic, with the payload and chat number cleared on completion |
 | `notifications` | Pending patient text and staff alert attempts, including provider IDs for failed delivery callbacks |
 | `seen_messages` | Legacy WhatsApp duplicate markers retained for upgrades |
+| `pilots`, `pilot_incidents` and `pilot_reviews` | Enrollment window, manual comparison totals, pause state, issue closure and daily review |
+| `pilot_change_failures` and `pilot_reminders` | Failed changes and reminder outcomes per appointment version |
 | `rehearsal_runs` | Installed-clinic preflight counts, settings revision and checklist snapshot |
 | `rehearsal_attempts` | Append-only results with staff ID, language, step and server timestamp |
 | `summary_recipients` | Nightly summary attempts and provider acceptance for each staff number |

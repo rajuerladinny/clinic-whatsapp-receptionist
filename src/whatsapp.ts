@@ -7,7 +7,7 @@ export interface Button { id: string; title: string }
 /** Everything the app needs to send on WhatsApp. Swap the implementation to change provider. */
 export interface WhatsAppSender {
   sendText(clinic: ClinicProfile, to: string, text: string): Promise<void>;
-  sendButtons(clinic: ClinicProfile, to: string, text: string, buttons: Button[]): Promise<void>;
+  sendButtons(clinic: ClinicProfile, to: string, text: string, buttons: Button[]): Promise<string | void>;
   /** Approved template; needed when the 24-hour customer service window is closed. */
   sendTemplate(
     clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[], language?: string,
@@ -39,7 +39,7 @@ export class CloudApiSender implements WhatsAppSender {
   }
 
   async sendButtons(clinic: ClinicProfile, to: string, text: string, buttons: Button[]) {
-    await this.post(clinic, {
+    return this.post(clinic, {
       to,
       type: "interactive",
       interactive: {
@@ -171,6 +171,8 @@ export function verifySignature(rawBody: Buffer, header: string | undefined, app
 export type InboundEvent =
   | {
       kind: "message";
+      /** Internal inbox flag when received during a pilot pause. */
+      staffOnly?: boolean;
       phoneNumberId: string;
       from: string;
       name?: string;
@@ -188,7 +190,7 @@ export type InboundEvent =
   | { kind: "failed"; phoneNumberId: string; to: string; id: string; timestamp: number; code: string; title: string };
 
 /** Turns a Cloud API webhook body into simple events. Unknown shapes are ignored. */
-export function parseWebhook(body: any): InboundEvent[] {
+export function parseWebhook(body: any, receipts?: { phoneNumberId: string; id: string }[]): InboundEvent[] {
   const events: InboundEvent[] = [];
   for (const entry of body?.entry ?? []) {
     for (const change of entry?.changes ?? []) {
@@ -226,9 +228,11 @@ export function parseWebhook(body: any): InboundEvent[] {
           }
           events.push(ev);
         }
-        // Delivery receipts. Only failures matter: they are the only way to learn that a
-        // reminder or staff alert never arrived (Meta accepts the send, then fails it later).
+        // Count delivered/read receipts separately. They never enter patient chats.
         for (const st of value.statuses ?? []) {
+          if ((st?.status === "delivered" || st?.status === "read") && st.id) {
+            receipts?.push({ phoneNumberId, id: String(st.id) });
+          }
           if (st?.status !== "failed") continue;
           const err = st.errors?.[0] ?? {};
           events.push({

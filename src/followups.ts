@@ -1,3 +1,4 @@
+import { pilotFor } from "./pilot.js";
 import { type Lang, languageFor, messages, templateLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import {
@@ -58,7 +59,7 @@ export async function runFollowUps(ctx: AppCtx, clinics: Map<string, ClinicProfi
   const utcTomorrow = addDays(new Date(now).toISOString().slice(0, 10), 1);
   for (const fu of pendingFollowUpsDueBy(ctx.db, utcTomorrow)) {
     const clinic = clinics.get(fu.clinic_id);
-    if (clinic) await maybeSend(ctx, clinic, fu, now);
+    if (clinic && !pilotFor(ctx.db, clinic.id)) await maybeSend(ctx, clinic, fu, now);
   }
 }
 

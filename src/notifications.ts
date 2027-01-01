@@ -1,3 +1,4 @@
+import { pilotMode } from "./pilot.js";
 import { clinicUsesLogins } from "./auth.js";
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
@@ -7,7 +8,7 @@ import { WhatsAppSendError } from "./whatsapp.js";
 
 type Notice = {
   id: number; clinic_id: string; wa_id: string; handover_id: number | null; staff: string | null;
-  body: string | null; attempts: number; due_at: number;
+  body: string | null; urgent: number; attempts: number; due_at: number;
 };
 
 // Construct links at send time. Never persist a dashboard key in retry data.
@@ -16,14 +17,14 @@ export function dashboardLink(db: Db, clinic: ClinicProfile, waId?: string): str
   return clinicUsesLogins(db, clinic.id) ? base : `${base}?k=${clinic.dashboardKey}`;
 }
 
-export function queueText(db: Db, clinicId: string, waId: string, body: string, now: number) {
-  return Number(db.prepare("INSERT INTO notifications (clinic_id, wa_id, body, due_at) VALUES (?, ?, ?, ?)")
-    .run(clinicId, waId, body, now).lastInsertRowid);
+export function queueText(db: Db, clinicId: string, waId: string, body: string, now: number, urgent = false) {
+  return Number(db.prepare("INSERT INTO notifications (clinic_id, wa_id, body, due_at, urgent) VALUES (?, ?, ?, ?, ?)")
+    .run(clinicId, waId, body, now, Number(urgent)).lastInsertRowid);
 }
 
 export function queueHandover(db: Db, clinic: ClinicProfile, waId: string, kind: string, reason: string, now: number) {
   return db.transaction(() => {
-    const h = addHandover(db, clinic.id, waId, kind, reason);
+    const h = addHandover(db, clinic.id, waId, kind, reason, now);
     const insert = db.prepare("INSERT INTO notifications (clinic_id, wa_id, handover_id, staff, due_at) VALUES (?, ?, ?, ?, ?)");
     return [...new Set(clinic.staffPhones)].map(phone =>
       Number(insert.run(clinic.id, waId, h.id, phone, now).lastInsertRowid));
@@ -36,13 +37,14 @@ function needsReview(db: Db, row: Notice, reason: string, now: number) {
     if (!db.prepare("UPDATE notifications SET state = 'failed', body = NULL WHERE id = ? AND state = 'sending'").run(row.id).changes) return;
     if (!row.staff) {
       addMessage(db, row.clinic_id, row.wa_id, "system", reason, now);
-      addHandover(db, row.clinic_id, row.wa_id, "unanswered", reason);
+      addHandover(db, row.clinic_id, row.wa_id, "unanswered", reason, now);
     }
   })();
 }
 
 // Called once under the active host lock, before accepting traffic.
 export function recoverSends(db: Db, now: number) {
+  db.prepare("UPDATE pilot_reminders SET sending = 0 WHERE sending = 1").run();
   for (const row of db.prepare("SELECT * FROM notifications WHERE state = 'sending'").all() as Notice[]) {
     needsReview(db, row, "Reply interrupted. Check WhatsApp before contacting the patient.", now);
   }
@@ -70,6 +72,9 @@ async function deliver(ctx: AppCtx, id: number, now: number) {
       const label = h.kind === "urgent" ? `URGENT: ${h.reason}` : h.reason;
       providerId = await ctx.sender.sendTemplate(clinic, staff, clinic.templates.staffAlert, [who, label, dashboardLink(db, clinic, waId)]);
     } else {
+      if (!row.urgent && pilotMode(db, clinic, now).manual) {
+        return needsReview(db, row, "Pilot paused. Check the unsent reply and contact the patient.", now);
+      }
       if (now - row.due_at > 5 * 60_000) return needsReview(db, row, "Queued reply expired. Check chat and contact the patient.", now);
       await ctx.sender.sendText(clinic, waId, row.body!);
     }

@@ -1,3 +1,4 @@
+import { failedChange } from "./pilot.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { ClinicProfile } from "./clinic.js";
 import { availableSlots, bookAppointment, cancelForPatient, rescheduleAppointment } from "./booking.js";
@@ -225,6 +226,7 @@ export function historyToMessages(rows: MessageRow[]): Anthropic.MessageParam[] 
 export async function runReceptionist(opts: {
   client: MessagesClient;
   onError?: (err: unknown) => void;
+  stillAllowed?: () => boolean;
   db: Db;
   clinic: ClinicProfile;
   waId: string;
@@ -272,7 +274,7 @@ export async function runReceptionist(opts: {
     recordAiUsage(db, clinic.id, response.usage, now);
     // An urgent text or staff takeover can arrive while the model is thinking.
     const patient = getPatient(db, clinic.id, waId);
-    if (!patient || patient.paused_until > now) return result;
+    if (!patient || patient.paused_until > now || opts.stillAllowed?.() === false) return result;
 
     if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
       result.handovers.push({ kind: "unanswered", reason: `AI could not answer (${response.stop_reason})` });
@@ -351,7 +353,10 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
         date: String(input.date ?? ""), time: String(input.time ?? ""),
         doctorId: input.doctor_id === undefined ? undefined : String(input.doctor_id),
       }, now);
-      if (!r.ok) return { rescheduled: false, error: r.error };
+      if (!r.ok) {
+        failedChange(db, clinic.id, now);
+        return { rescheduled: false, error: r.error };
+      }
       const a = r.appointment;
       return {
         rescheduled: true, appointment_id: a.id, patient_name: a.patient_name, status: a.status,
@@ -363,6 +368,7 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
       const note = depositNoteForCancel(db, clinic, id, now);
       const r = cancelForPatient(db, clinic.id, waId, id);
       if (r.ok) result.cancelled.push(id);
+      else failedChange(db, clinic.id, now);
       return r.ok && note ? { ...r, deposit: note } : r;
     }
     case "set_language": {

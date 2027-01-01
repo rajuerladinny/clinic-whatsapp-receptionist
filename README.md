@@ -15,7 +15,7 @@ A WhatsApp receptionist for small clinics in India. It replies to patients **24x
 |---|---|
 | ![Clinic dashboard: today's appointments, chats that need attention](docs/images/dashboard.png) | ![A Hinglish chat where the bot books a 5 PM appointment](docs/images/chat.png) |
 
-> **Status:** Development prototype. The 54 automated tests pass using a stand-in for Claude and for WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done; [docs/GO-LIVE.md](docs/GO-LIVE.md) is the checklist for the first live test.
+> **Status:** Development prototype. The automated tests use stand-ins for Claude and WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done; [docs/GO-LIVE.md](docs/GO-LIVE.md) is the checklist for the first live test.
 
 **What it does:** Answers questions about timings, fees, address and services from the clinic's own details only, books, reschedules and cancels appointments, sends reminders with Confirm and Reschedule buttons, alerts staff when a person is needed, and sends the doctor a nightly WhatsApp summary. Staff get a mobile web dashboard to see the day's bookings, mark Came or No-show, take over chats and reply.
 
@@ -68,9 +68,9 @@ flowchart TB
 | Part | What it does |
 |---|---|
 | Webhook (`/webhook`) | Receives messages from Meta, checks Meta's signature, replies 200 straight away, then handles each message in order per chat. Duplicate deliveries are ignored. |
-| Receptionist brain | Claude Haiku 5.5 with the clinic's details in its instructions and five tools: check free slots, book, list my appointments, cancel, hand over to staff. |
+| Receptionist brain | Claude Haiku 5.5 with the clinic's details in its instructions and tools to check free slots, book, list appointments, reschedule, cancel and hand over to staff. |
 | Booking rules | Free slots come from the clinic's hours, holidays, slot length and patients per slot, never from the AI's guess. Bookings run in a database transaction so two patients can't take the same slot. |
-| Scheduler | Every minute: evening-before and 2-hour reminders, and the nightly summary at the clinic's chosen hour. Safe to run repeatedly; each message goes once. |
+| Scheduler | Every minute: evening-before and 2-hour reminders, and the nightly summary at the clinic's chosen hour. Temporary send failures retry on the next eligible minute, up to three attempts per reminder or summary recipient. Permanent or exhausted failures appear under Needs attention. |
 | Staff dashboard | `/dashboard/<clinic>`: personal sign-in for each owner and staff member, appointments by day, chats that need attention, chat view with Take over, Hand back and Reply, and an activity log of who did what. |
 | SQLite | The single source of truth. On Render it lives on a small persistent disk. |
 
@@ -103,7 +103,7 @@ flowchart TB
     E --> G{"Patient taps"}
     F --> G
     G -- Confirm --> H["Marked Confirmed ✅"]
-    G -- Reschedule --> I["Claude offers new times,<br/>books the new one, cancels the old"]
+    G -- Reschedule --> I["Claude offers new times,<br/>moves the visit in one transaction"]
 ```
 
 ### Flow 3: Hand-over to staff
@@ -176,7 +176,9 @@ For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.m
 
 - Patient chat on WhatsApp in the patient's own language and script
 - Real-slot booking: clinic hours per weekday, holidays, slot length, patients per slot, booking window, 30-minute minimum notice
-- One booking per patient name per day; reschedule = book new, cancel old
+- One booking per patient name per day per doctor on the same WhatsApp number. Rescheduling updates the visit in place, keeps paid deposits and resets reminders. If a deposit link is pending, ask staff for help before changing the visit.
+- A reminder counts as sent once the provider accepts it. If WhatsApp later reports a delivery failure, staff see it in the patient chat and under Needs attention. Buttons for superseded times are ignored.
+- Invalid dates are rejected. When a visit’s stored time and timestamp disagree, the dashboard shows both under Needs attention. The scheduler skips its reminders and both slots stay reserved for staff review.
 - Reminders with buttons; templates used only when WhatsApp requires them
 - Google review request after a visit marked Came, at most once every 6 months per patient
 - Optional advance deposit by Razorpay payment link: slot held until paid, released if not, deposit kept on reschedule, Skip deposit on the dashboard

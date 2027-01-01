@@ -7,7 +7,7 @@ import {
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
-  type AppointmentStatus, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses, followUpsFor, cancelFollowUp, paymentsForAppointments,
+  type AppointmentStatus, calendarDiscrepancies, summaryProblems, addMessage, appointmentsOn, clinicById, getAppointment, getPatient, openHandovers, reviewStatuses, followUpsFor, cancelFollowUp, paymentsForAppointments,
   recentChats, recentMessages, resolveHandovers, setAppointmentStatus, setPatientLanguage, setPausedUntil,
 } from "./db.js";
 import type { AppCtx } from "./handler.js";
@@ -17,7 +17,7 @@ import { afterCancel, rupees, waiveDeposit } from "./deposits.js";
 import { LANGUAGES, isLang, languageFor } from "./i18n.js";
 import { type Doctor, calendarIds, doctorLabel, doctorsOf, findDoctor, multiDoctor } from "./doctors.js";
 import { costSummary, inr, isOperator, RATES } from "./costs.js";
-import { addDays, dayLabel, friendly, localParts, localToUtc, weekdayOf } from "./time.js";
+import { addDays, dayLabel, friendly, isCalendarDate, localParts, localToUtc, weekdayOf } from "./time.js";
 import { waFormat } from "./demo.js";
 import { CHECK, COPY_SCRIPT, authPage, esc, initials, kindPill, page, statusPill, topBar } from "./views.js";
 
@@ -362,7 +362,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const nav = navFor(clinic, authOf(res));
     const t = now();
     const today = localParts(t, clinic.timezone).date;
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : today;
+    const date = isCalendarDate(String(req.query.date)) ? String(req.query.date) : today;
 
     // With several doctors: one doctor's calendar (?doctor=id) or everyone's.
     const multi = multiDoctor(clinic);
@@ -423,6 +423,15 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
         : t - a.start_at > REVIEW_MAX_AGE_MS ? "Marked too late for a review request" : "Review request goes out later";
       return ` · <span class="review r-${st ?? "pending"}">${text}</span>`;
     };
+    const reminderNote = (a: (typeof appts)[number]) => {
+      const entries = (["evening", "short"] as const).flatMap(kind => {
+        const state = a[`${kind}_reminder_state`];
+        if (state === "pending" || state === "legacy") return [];
+        const label = state === "accepted" ? "accepted by WhatsApp" : state;
+        return [`${kind === "evening" ? "Evening" : "2-hour"} reminder ${label}`];
+      });
+      return entries.length ? `<div class="meta">${esc(entries.join(" · "))}</div>` : "";
+    };
     const apptRows = appts.map((a) => {
       const [hm, ampm] = (friendly(a.date, a.time).split(", ").at(-1) ?? "").split(" ");
       const look: Record<string, [string, string]> = { attended: ["btn sm ok", ICON.check], no_show: ["btn sm warn", ICON.x], cancelled: ["btn sm danger", ICON.x] };
@@ -433,6 +442,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       return `<li class="appt st-${esc(a.status)}"><div class="when">${esc(hm)}<span>${esc(ampm)}</span></div>
         <div class="grow"><div class="who"><span class="avatar">${esc(initials(a.patient_name))}</span><span class="name">${esc(a.patient_name)}</span> ${statusPill(a.status)}${depositPill(a)}</div>
           <div class="meta" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${doc}<a class="tag" href="${nav.link(`/chat/${a.wa_id}`)}" style="text-decoration:none">${svg(ICON.chat, 13)}${esc(showPhone(a.wa_id))}</a>${a.reason ? `<span class="tag">${esc(a.reason)}</span>` : ""}${reviewNote(a).replace(/^ · /, "")}</div>
+          ${reminderNote(a)}
           ${followUpBlock(a)}
           <div class="actions">${buttons}${waiveButton(a)}</div></div></li>`;
     }).join("");
@@ -440,6 +450,20 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
     const confirmed = appts.filter((a) => a.status === "confirmed").length;
 
     const open = openHandovers(ctx.db, clinic.id);
+    const conflicts = calendarDiscrepancies(ctx.db, clinic, t);
+    const calendarAlerts = conflicts.map(a => {
+      const actual = localParts(a.start_at, clinic.timezone);
+      return `<div class="hand"><div class="grow"><b>Check visit #${a.id}</b>
+        <div>Recorded as ${esc(a.date)} ${esc(a.time)}, but scheduled for ${esc(actual.date)} ${esc(actual.time)}.
+        Confirm the correct time with the patient before sending reminders.</div></div>
+        <a class="btn sm primary" href="${nav.link(`/chat/${encodeURIComponent(a.wa_id)}`)}">Open chat</a></div>`;
+    }).join("");
+    const problems = summaryProblems(ctx.db, clinic.id, addDays(today, -1))
+      .filter(r => r.state === "failed" || r.date < today);
+    const summaryAlerts = problems.map(r => `<div class="hand"><div class="grow"><b>Daily summary failed</b>
+      <div>${esc(r.date)} · Staff number ending ${esc(r.phone.slice(-4))}. Check WhatsApp settings and share the summary manually.</div>
+      </div></div>`).join("");
+    const attention = open.length + conflicts.length + problems.length;
     const handovers = open.slice(0, 20).map((h) => `<div class="hand">
       <div class="grow"><div>${kindPill(h.kind)}</div><div style="margin-top:6px">${esc(h.reason)}</div>
         <div class="meta">${esc(showPhone(h.wa_id))} · ${esc(fmtTime(clinic, h.created_at))}</div></div>
@@ -479,15 +503,15 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
         <div class="tiles">
           <div class="tile"><span class="ic g">${svg(ICON.calendar, 20)}</span><div><b>${expected}</b><span>Expected</span></div></div>
           <div class="tile"><span class="ic b">${svg(ICON.checkCircle, 20)}</span><div><b>${confirmed}</b><span>Confirmed</span></div></div>
-          <div class="tile${open.length ? " alert-on" : ""}"><span class="ic ${open.length ? "r" : "a"}">${svg(ICON.bell, 20)}</span><div><b>${open.length}</b><span>Need attention</span></div></div>
+          <div class="tile${attention ? " alert-on" : ""}"><span class="ic ${attention ? "r" : "a"}">${svg(ICON.bell, 20)}</span><div><b>${attention}</b><span>Need attention</span></div></div>
         </div>
       </section>
       <section class="card"><div class="card-head"><h2>${doctor ? `${esc(doctor.name)}'s appointments` : "Appointments"}<span class="count">${appts.length}</span></h2></div>
         ${apptRows ? `<ul class="appts">${apptRows}</ul>` : empty(ICON.calendar, "No appointments on this day.")}</section>
       </div>
       <div class="col side">
-      <section class="card"><div class="card-head"><h2>Needs attention<span class="count">${open.length}</span></h2></div>
-        ${handovers || empty(ICON.checkCircle, "Nothing pending. 🎉")}</section>
+      <section class="card"><div class="card-head"><h2>Needs attention<span class="count">${attention}</span></h2></div>
+        ${calendarAlerts + summaryAlerts + handovers || empty(ICON.checkCircle, "Nothing pending. 🎉")}</section>
       <section class="card"><div class="card-head"><h2>Recent chats</h2></div>
         ${chats ? `<ul class="chatlist">${chats}</ul>` : empty(ICON.chat, "No chats yet.")}</section>
       </div></div>`, undefined, true)));

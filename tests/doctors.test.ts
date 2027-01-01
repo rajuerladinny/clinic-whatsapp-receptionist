@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { describe, expect, it } from "vitest";
 import { toolsFor } from "../src/ai.js";
-import { availableSlots, bookAppointment } from "../src/booking.js";
+import { availableSlots, bookAppointment, rescheduleAppointment } from "../src/booking.js";
 import { ClinicProfile } from "../src/clinic.js";
 import { appointmentsOn, insertAppointment, openDb } from "../src/db.js";
 import { doctorsOf, findDoctor } from "../src/doctors.js";
@@ -50,9 +50,13 @@ describe("doctor settings", () => {
     const old = openDb(file);
     old.exec("DROP TABLE appointments; CREATE TABLE appointments (id INTEGER PRIMARY KEY, clinic_id TEXT NOT NULL, wa_id TEXT NOT NULL, patient_name TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, start_at INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'booked', evening_reminder_sent INTEGER NOT NULL DEFAULT 0, short_reminder_sent INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)");
     old.prepare("INSERT INTO appointments (clinic_id, wa_id, patient_name, date, time, start_at, created_at) VALUES ('c', ?, 'Amit', '2026-12-17', '10:00', 1, 1)").run(P);
+    old.exec("UPDATE appointments SET evening_reminder_sent = 1");
     old.close();
     const db = openDb(file);
-    expect(appointmentsOn(db, "c", "2026-12-17")[0]).toMatchObject({ patient_name: "Amit", doctor_id: "" });
+    expect(appointmentsOn(db, "c", "2026-12-17")[0]).toMatchObject({ patient_name: "Amit", doctor_id: "",
+      schedule_version: 0, evening_reminder_failures: 0, short_reminder_failures: 0,
+      evening_reminder_sent: 1, evening_reminder_state: "legacy", short_reminder_state: "pending",
+    });
     db.close();
     for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
   });
@@ -94,6 +98,19 @@ describe("one calendar per doctor", () => {
     insertAppointment(db, { clinic_id: clinic.id, wa_id: P, patient_name: "Amit", date: "2026-12-17", time: "10:00", start_at: NOW + 86_400_000, reason: "" }, NOW);
     const priya = availableSlots(db, clinic, "2026-12-17", NOW, "priya");
     expect(priya.open && priya.slots.includes("10:00")).toBe(false);
+  });
+
+  it("keeps the original doctor by default and validates requested doctor changes", () => {
+    const { db, clinic } = setup([], { doctors });
+    expect(toolsFor(clinic).find(t => t.name === "reschedule_appointment")!.input_schema.required).toContain("doctor_id");
+    const date = "2026-12-17";
+    const a = bookAppointment(db, clinic, P, { patientName: "Amit", date, time: "17:00", reason: "", doctorId: "arjun" }, NOW);
+    if (!a.ok) throw new Error(a.error);
+    const move = (time: string, doctorId?: string) => rescheduleAppointment(db, clinic, P, a.appointment.id, { date, time, doctorId }, NOW);
+    expect(move("17:20")).toMatchObject({ ok: true, appointment: { doctor_id: "arjun" } });
+    expect(move("10:00").ok).toBe(false);
+    expect(move("10:00", "missing").ok).toBe(false);
+    expect(move("10:00", "priya")).toMatchObject({ ok: true, appointment: { doctor_id: "priya" } });
   });
 
   it("a one-doctor clinic books exactly as before", () => {

@@ -26,6 +26,12 @@ export function cleanParam(s: string): string {
   return s.replace(/[\r\n\t]+/g, " ").replace(/ {4,}/g, "   ").trim().slice(0, 900) || "-";
 }
 
+export class WhatsAppSendError extends Error {
+  constructor(readonly status: number, detail: string) {
+    super(`WhatsApp send failed (${status}): ${detail}`);
+  }
+}
+
 /** Sends through the WhatsApp Cloud API (graph.facebook.com or a compatible provider URL). */
 export class CloudApiSender implements WhatsAppSender {
   async sendText(clinic: ClinicProfile, to: string, text: string) {
@@ -99,7 +105,7 @@ export class CloudApiSender implements WhatsAppSender {
       body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...message }),
     });
     if (!res.ok) {
-      throw new Error(`WhatsApp send failed (${res.status}): ${(await res.text()).slice(0, 500)}`);
+      throw new WhatsAppSendError(res.status, (await res.text()).slice(0, 500));
     }
   }
 }

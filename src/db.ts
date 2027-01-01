@@ -73,6 +73,28 @@ CREATE TABLE IF NOT EXISTS clinics (
   active INTEGER NOT NULL DEFAULT 1,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rehearsal_runs (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  profile_revision INTEGER NOT NULL,
+  host TEXT NOT NULL,
+  voice_enabled INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL,
+  warnings INTEGER NOT NULL,
+  failures INTEGER NOT NULL,
+  plan TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rehearsal_clinic ON rehearsal_runs(clinic_id, id);
+CREATE TABLE IF NOT EXISTS rehearsal_attempts (
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES rehearsal_runs(id),
+  language TEXT NOT NULL,
+  step TEXT NOT NULL,
+  result TEXT NOT NULL CHECK(result IN ('pass', 'fail', 'blocked')),
+  staff_id INTEGER NOT NULL REFERENCES staff_users(id),
+  recorded_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rehearsal_steps ON rehearsal_attempts(run_id, language, step, id);
 CREATE TABLE IF NOT EXISTS patients (
   id INTEGER PRIMARY KEY,
   clinic_id TEXT NOT NULL,
@@ -292,7 +314,7 @@ export function upsertClinic(db: Db, profile: ClinicProfile): void {
   db.prepare(
     `INSERT INTO clinics (id, phone_number_id, profile, updated_at) VALUES (?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET phone_number_id = excluded.phone_number_id,
-       profile = excluded.profile, updated_at = excluded.updated_at`,
+       profile = excluded.profile, updated_at = MAX(clinics.updated_at + 1, excluded.updated_at)`,
   ).run(profile.id, profile.phoneNumberId, JSON.stringify(profile), Date.now());
 }
 

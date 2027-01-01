@@ -81,14 +81,14 @@ approved yet, the owner taps **New sign-in link** for them: the old password and
 
 ## 4. Run the checks
 
-From Render's Shell tab, where the settings above are already set:
+Use the active host shell with the installed clinic database and the same environment as the server.
 
 ```bash
 npm run preflight -- <clinic-id>
 ```
 
-It checks the settings, that Meta accepts the token and phone number ID, that your app is
-subscribed to the WhatsApp account (without that, no message ever reaches the server), that
+It checks the settings, that Meta accepts the token and phone number ID, that an app is
+subscribed to the WhatsApp account, that
 all the templates are approved and match what the app sends, that the server is live with
 the same verify token, and that the Claude key works for the configured model. It spends no
 Claude tokens and sends nothing.
@@ -101,9 +101,35 @@ one real staff alert to your own phone:
 npm run preflight -- <clinic-id> --send-test=91XXXXXXXXXX
 ```
 
-## 5. Test from your own phone (about 30 minutes)
+## 5. Test from controlled phones
 
-Message the clinic number and check each of these. Watch the dashboard and the Render log while you do.
+### Phone rehearsal
+
+**Developer check.** Run `npm run rehearsal:check` locally. It uses simulated services, a test clock and temporary databases. It exercises the booking journey, competing requests, handover, reminders, urgent fallback, access checks and recovery. This command cannot confirm translation quality, actual WhatsApp delivery or a live business account. It leaves the installed checklist untouched.
+
+**Operator setup.** Arrange two consenting testers and an assigned staff member with a personal dashboard sign-in. Use fictional patient details, a staging account with test recipients and a copy of the approved clinic profile. Never interrupt a live clinic to simulate an outage. Start the updated server once to create the rehearsal tables. On that host, run
+
+```bash
+npm run preflight -- <clinic-id> --rehearsal
+```
+
+- This command runs the normal checks and records a fresh checklist, preflight timestamp and warning and failure counts. It sends no messages. Do not combine it with `--send-test`. File-only, public demo and standby checks cannot start a rehearsal.
+- Set the clinic's `businessAccountId` so template checks can run. Resolve failures and rerun the command. Review the warnings in the terminal with the receptionist. Provider responses, credentials and phone numbers stay out of rehearsal records.
+- Each flagged invocation starts a new run. Use ordinary `npm run preflight -- <clinic-id>` for read-only diagnostics. A reinstalled clinic profile, changed host origin, voice service availability or changed checklist requires a fresh run. Rerun checks after changing credentials, templates or the deployed service.
+
+**Receptionist workflow.** Open **Rehearsal** on the dashboard. Select a language and confirm consent, app, number and clinic in the setup step. A subscription check alone cannot establish which app handles a message. Verify the exchange from a phone and check the matching dashboard conversation.
+
+1. Follow the cards for that language. Check both phones, dashboard state and alert recipients. Use **Pass** only after observing the expected result. Record **Fail** for a wrong result and **Blocked** if the test cannot run. These buttons only record observations.
+2. Plan for the nightly summary and a reminder more than 24 hours after the last inbound message. Book far enough ahead and leave the conversation idle. For a busy slot, reserve all but one place and ask both testers to request the last place at the same time.
+3. Verify failed sends in staging and complete the [recovery drill](#recovery-drill). Restore an older backup in isolation, apply the fictional deletion again, and confirm that the deleted data stays absent before reconnecting anything. Follow the [host checklist](HOST-CUTOVER.md). Never start a scheduler on a restored test copy.
+4. Test each enabled optional feature separately, using Razorpay test mode for deposits. Disable features that have not passed their own checks. Repeat the checklist for each language. The most recent attempt determines progress. Tap an attempt count to see prior results. Refresh stale tabs before recording a retest.
+5. An owner can select **Download history (JSON)** for all runs at this clinic. Staff IDs and server timestamps identify who recorded each result and when. Store the report privately. No automated test marks a phone step as passed.
+
+**Stop and review** any wrong-patient action, duplicate booking, missed urgent escalation or unexplained data loss. Keep staff in control until resolved. All steps must pass in all launch languages and the clinic lead must review the results before the pilot. Completing a checklist never enables live traffic.
+
+### Device checks
+
+Message the clinic number and check each of these. Watch the dashboard and the active host log while you do.
 
 - [ ] "Hi" in English, "namaste" in Hindi (Devanagari) and "kal appointment milega?" in Hinglish get replies in the same language.
 - [ ] Fees, timings, address and an FAQ answer match the clinic file exactly.

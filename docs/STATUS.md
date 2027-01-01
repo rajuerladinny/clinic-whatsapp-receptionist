@@ -114,6 +114,12 @@ Checks: typecheck clean and 187 tests pass on the last code change; CI green on 
 - [ ] **First live test**: send "Hi" from a phone, check the reply and that the chat shows under
       Recent chats on `/dashboard/<clinic-id>`.
 
+### Hosting
+
+- [ ] Render service **suspended** by the owner to stop charges (January 2027). Move to Oracle
+      Cloud Always Free with `scripts/oracle-setup.sh` (guide: `docs/ORACLE.md`), then update the
+      webhook and privacy URLs in Meta, and delete the Render service once the new server works.
+
 ### Website
 
 - [ ] Add on Render once there is a registered address: `BUSINESS_ADDRESS`, `BUSINESS_PHONE`

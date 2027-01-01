@@ -211,6 +211,8 @@ With `WHATSAPP_TOKEN` empty the app is in **demo mode**: outgoing messages are s
 
 ### Deploy on Render
 
+**Free option:** Oracle Cloud Always Free, with `scripts/oracle-setup.sh` (Node, automatic HTTPS, auto-restart). Step by step: [docs/ORACLE.md](docs/ORACLE.md).
+
 `render.yaml` sets up a Starter web service in Singapore with a 1 GB disk for the database. On Render: **New → Blueprint →** this repository, then fill in `ANTHROPIC_API_KEY` and `PUBLIC_BASE_URL`. Add clinics from Render's **Shell** tab with `npm run add-clinic -- clinics/<file>.json`.
 
 ## Add a clinic

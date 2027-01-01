@@ -122,6 +122,7 @@ export interface OutboxItem {
 
 /** Demo and test sender: keeps messages in memory instead of sending them. */
 export class OutboxSender implements WhatsAppSender {
+  constructor(private quiet = false) {}
   items: OutboxItem[] = [];
   /** Media the tests make "downloadable", by media id. */
   media = new Map<string, { data: Buffer; mimeType: string }>();
@@ -153,7 +154,7 @@ export class OutboxSender implements WhatsAppSender {
   private push(item: OutboxItem) {
     this.items.push(item);
     if (this.items.length > 1000) this.items.shift();
-    if (process.env.NODE_ENV !== "test") console.log(`[outbox] -> ${item.to}: ${item.text}`);
+    if (!this.quiet && process.env.NODE_ENV !== "test") console.log(`[outbox] -> ${item.to}: ${item.text}`);
   }
 }
 

@@ -200,16 +200,15 @@ Requires Node.js 22+.
 
 ```bash
 npm install
-cp .env.example .env          # add ANTHROPIC_API_KEY; keep WHATSAPP_TOKEN empty
-npm run add-clinic -- clinics/example-clinic.json
-node --env-file=.env node_modules/.bin/tsx src/index.ts
+cp .env.example .env          # set DEMO_MODE=true and ANTHROPIC_API_KEY. Leave WHATSAPP_TOKEN empty.
+node --env-file=.env --import tsx src/index.ts
 ```
 
-Open http://localhost:3000/demo/smile-dental-demo and chat. The dashboard link is printed by `add-clinic`; it works until the clinic sets up personal sign-ins (`npm run add-staff`).
+Open http://localhost:3000/demo/smile-dental-demo and use fictional details only. The demo is disabled by default. It loads the bundled example directly and keeps each browser session in memory for 30 minutes of inactivity. The AI service can process the chat. Demo visits never reach the clinic dashboard, WhatsApp sender, payment gateway, backups or scheduler.
 
-### Demo mode
+### Preparing a pilot host
 
-With `WHATSAPP_TOKEN` empty the app is in **demo mode**: outgoing messages are saved and printed, never sent. `DEMO_MODE=true` also turns on the `/demo/<clinic-id>` chat page, which uses its own in-memory outbox so it never touches real phones, even when WhatsApp is live. Without `ANTHROPIC_API_KEY`, every reply is the polite fallback and a staff alert, so you can still click through the flow.
+Follow [the host cutover and rollback checklist](docs/HOST-CUTOVER.md). Set `STANDBY_MODE=true` while preparing an inactive host. Only health and policy pages respond. Run `npm run verify-restore -- <backup-file>` against a quiet source before switching hosts. This restores a temporary copy and compares the schema and rows. Keep one scheduler active across all hosts.
 
 ### Deploy on Render
 
@@ -243,7 +242,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ## Verify
 
 ```bash
-npm test            # 160 tests: booking, doctor calendars, languages, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
+npm test            # Covers booking, doctor calendars, languages, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
 npm run typecheck
 ```
 
@@ -266,9 +265,12 @@ Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp 
 | `PRODUCT_NAME` | `Swagatham` | Product name on the homepage |
 | `BUSINESS_ADDRESS`, `BUSINESS_PHONE` | (empty) | Shown on the homepage; must match the business's documents for Meta verification |
 | `CONTACT_EMAIL` | `PRIVACY_EMAIL` | Contact email on the homepage |
-| `SITE_DEMO_CLINIC` | (empty) | Clinic id whose `/demo` page the homepage links to |
+| `SITE_DEMO_CLINIC` | (empty) | Use `smile-dental-demo` to link the enabled demo from the homepage |
 | `DATABASE_PATH` | `./data/receptionist.db` | SQLite file |
-| `DEMO_MODE` | `false` | Turns on `/demo/<clinic-id>` |
+| `DEMO_MODE` | `false` | Turns on the isolated `/demo/smile-dental-demo` page |
+| `STANDBY_MODE` | `false` | Set to `true` on the inactive host. New Oracle installs start in standby |
+| `HOSTING_PROVIDER` | (empty) | Public name of the actual host for the privacy page |
+| `BACKUP_S3_RETENTION_DAYS` | (empty) | Expiry policy verified separately on the off-site storage bucket |
 | `BACKUP_HOUR`, `BACKUP_TIMEZONE`, `BACKUP_KEEP` | `3`, `Asia/Kolkata`, `7` | When the nightly backup runs, and how many local copies to keep |
 | `BACKUP_S3_URL`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_PREFIX` | empty (local only), `auto`, , , `receptionist` | Off-site backup storage (S3-compatible: Cloudflare R2, Amazon S3) |
 | `BACKUP_ENCRYPTION_KEY` | empty | 64 hex characters; required for off-site backups. Keep a copy safe: without it backups cannot be read |
@@ -303,7 +305,7 @@ prices it; the prices it uses are in `src/costs.ts` (`RATES`), checked on 22 Dec
 
 ## Next steps
 
-1. Deploy to Render and run the demo page with a real Claude key.
+1. Run the isolated demo on a test host with fictional data.
 2. Connect a Meta test number and chat from your own phone.
 3. Get the templates approved (three, plus one each for follow-ups and Google review requests).
 4. Onboard the first clinic and watch the first week of chats closely.

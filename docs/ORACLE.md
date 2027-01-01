@@ -111,24 +111,28 @@ take a minute while the HTTPS certificate is issued.
 
 ## 8. Add the clinic and your sign-in
 
-The server starts with an empty database.
+New installations start in standby. Existing installations keep their environment file.
+Check `DEMO_MODE=false`, `HOSTING_PROVIDER="Oracle Cloud"` and the standby setting.
+For an existing clinic, follow the [host cutover guide](HOST-CUTOVER.md) to migrate
+its records and sign-ins. For a new clinic, prepare a private profile below.
 
 ```bash
 cp ~/clinic-whatsapp-receptionist/clinics/example-clinic.json ~/smile-dental.json
 nano ~/smile-dental.json
 ```
 
-Set `phoneNumberId` (and `businessAccountId`) to the WhatsApp number's IDs from Meta, change the
+Choose a unique clinic `id`. Set `phoneNumberId` (and `businessAccountId`) to the WhatsApp number's IDs from Meta, change the
 clinic details, and set `dashboardKey` to a long random value (`openssl rand -base64 24` prints
 one). Then:
 
 ```bash
 receptionist-run add-clinic ~/smile-dental.json
-receptionist-run add-staff smile-dental-demo <your mobile with 91> "<your name>" --owner
-receptionist-run preflight smile-dental-demo
+receptionist-run add-staff <clinic-id> <your-mobile-with-91> "<your name>" --owner
 ```
 
-`add-staff` prints a one-time link to set your password.
+`add-staff` prints a private one-time link. It works after activation. Once the old host
+is stopped or in standby and the database checks pass, set `STANDBY_MODE=false` on
+the selected host, restart the service and finish owner setup.
 
 ## 9. Off-site backup (recommended)
 
@@ -145,10 +149,12 @@ Cloudflare R2 bucket; see README) to `/etc/receptionist.env` and restart. Test w
 - **App settings → Basic:** Privacy Policy URL `https://<your address>/privacy`, data deletion
   URL `https://<your address>/data-deletion`. Save.
 
+Run `receptionist-run preflight <clinic-id>` after setting the actual backup expiry
+and confirming the published privacy pages.
+
 ## 11. Finish
 
-- Once everything works, delete the Render service (Settings → Delete) so its disk stops
-  being billed.
+- Preserve the old service and its disk for rollback until operator sign-off. Check billing separately.
 - If you later buy a domain: point its A record at the server's IP, then run
   `sudo bash ~/clinic-whatsapp-receptionist/scripts/oracle-setup.sh yourdomain.in` again, and
   update the three Meta URLs.

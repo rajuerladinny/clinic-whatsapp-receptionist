@@ -89,7 +89,10 @@ PUBLIC_BASE_URL=https://$DOMAIN
 DATABASE_PATH=$DATA_DIR/receptionist.db
 BACKUP_DIR=$DATA_DIR/backups
 AI_MODEL=claude-haiku-5-5
-DEMO_MODE=true
+DEMO_MODE=false
+STANDBY_MODE=true
+HOSTING_PROVIDER="Oracle Cloud"
+BACKUP_S3_RETENTION_DAYS=
 
 # Secrets: paste them here on the server only.
 ANTHROPIC_API_KEY=
@@ -162,7 +165,7 @@ step "Adding helper commands"
 cat > /usr/local/bin/receptionist-run <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-[[ \$# -ge 1 ]] || { echo "Usage: receptionist-run <add-clinic|add-staff|preflight|backup|delete-patient|restore-backup> [args]"; exit 1; }
+[[ \$# -ge 1 ]] || { echo "Usage: receptionist-run <add-clinic|add-staff|preflight|backup|delete-patient|restore-backup|verify-restore> [args]"; exit 1; }
 exec sudo -u $RUN_USER -H bash -c 'set -a; . $ENV_FILE; set +a; cd $APP_DIR; script="\$1"; shift; npm run -s "\$script" -- "\$@"' _ "\$@"
 EOF
 # receptionist-update: fetch the latest main branch, install, restart.
@@ -191,10 +194,9 @@ Next steps (details in docs/ORACLE.md):
  2. Restart:                            sudo systemctl restart receptionist
  3. Check in a browser:                 https://$DOMAIN/health
     (the first visit can take a minute while the HTTPS certificate is issued)
- 4. Add a clinic and staff:             receptionist-run add-clinic <file>
-                                        receptionist-run add-staff <clinic-id> <mobile> "<name>" --owner
- 5. In Meta, change the webhook to      https://$DOMAIN/webhook
-    and the privacy URLs to             https://$DOMAIN/privacy  and  /data-deletion
+ 4. Follow docs/HOST-CUTOVER.md before changing the webhook or enabling the scheduler.
+    New installations start in standby. Existing installations keep their settings.
+ 5. After activation and owner setup:  receptionist-run preflight <clinic-id>
 
 Later: update with  receptionist-update   |   logs:  sudo journalctl -u receptionist -f
 EOF

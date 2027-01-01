@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { addStaff, setPassword } from "../src/auth.js";
+import { deletionPage, policyFacts, privacyPage } from "../src/privacy.js";
 import { handleEvent } from "../src/handler.js";
-import { type PreflightEnv, checkServer, checkSettings, checkWhatsApp, runPreflight } from "../src/preflight.js";
+import { type PreflightEnv, checkSignIns, checkServer, checkSettings, checkWhatsApp, runPreflight } from "../src/preflight.js";
 import { recentMessages } from "../src/db.js";
 import { parseWebhook } from "../src/whatsapp.js";
 import { exampleClinic, setup, textEvent } from "./helpers.js";
@@ -18,7 +20,8 @@ const env: PreflightEnv = {
   backupS3SecretAccessKey: "secret",
   backupEncryptionKey: "a".repeat(64),
   aiModel: "claude-haiku-5-5",
-  demoMode: false,
+  demoMode: false, operatorName: "Sample operator", privacyEmail: "operator@example.com",
+  hostingProvider: "Render", backupKeep: 7, offsiteRetentionDays: 30,
 };
 
 const realClinic = () => exampleClinic({
@@ -55,7 +58,7 @@ const goodTemplates = [
 ];
 
 /** A fake Meta Graph API and a fake deployed server. */
-function fakeFetch(opts: { templates?: unknown[]; subscribed?: boolean; phoneOk?: boolean; live?: boolean; verify?: string } = {}) {
+function fakeFetch(opts: { templates?: unknown[]; subscribed?: boolean; phoneOk?: boolean; live?: boolean; verify?: string; demo?: boolean; scheduler?: boolean; stale?: boolean } = {}) {
   const calls: string[] = [];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const f = (async (input: string | URL) => {
@@ -68,7 +71,12 @@ function fakeFetch(opts: { templates?: unknown[]; subscribed?: boolean; phoneOk?
     }
     if (url.endsWith("/987654321/subscribed_apps")) return json({ data: opts.subscribed === false ? [] : [{ id: "app" }] });
     if (url.includes("/987654321/message_templates")) return json({ data: opts.templates ?? goodTemplates });
-    if (url.endsWith("/health")) return json({ ok: true, whatsapp: opts.live === false ? "demo" : "live" });
+    if (url.endsWith("/health")) return json({ ok: true, whatsapp: opts.live === false ? "disabled" : "configured",
+      standby: false, demo: opts.demo ?? false, scheduler: opts.scheduler ?? true });
+    if (url.endsWith("/privacy") || url.endsWith("/data-deletion")) {
+      const page = url.endsWith("/privacy") ? privacyPage : deletionPage;
+      return new Response(page(policyFacts(opts.stale ? { ...env, backupKeep: 5 } : env)), { headers: { "content-type": "text/html" } });
+    }
     if (url.includes("/webhook?")) {
       const u = new URL(url);
       const ok = u.searchParams.get("hub.verify_token") === (opts.verify ?? env.whatsappVerifyToken);
@@ -89,7 +97,34 @@ describe("preflight settings", () => {
     const r = checkSettings({ ...env, publicBaseUrl: "http://localhost:3000", whatsappToken: "", whatsappVerifyToken: "change-me", demoMode: true }, exampleClinic());
     const failed = r.filter((x) => x.level === "fail").map((x) => x.name);
     expect(failed).toEqual(expect.arrayContaining(["PUBLIC_BASE_URL", "WHATSAPP_TOKEN", "WHATSAPP_VERIFY_TOKEN", "Dashboard key"]));
-    expect(r.filter((x) => x.level === "warn").map((x) => x.name)).toEqual(expect.arrayContaining(["DEMO_MODE", "Clinic details"]));
+    expect(failed).toEqual(expect.arrayContaining(["DEMO_MODE", "Clinic details"]));
+  });
+
+  it("requires a completed owner account, independently of pending invitations", () => {
+    const { clinic, db } = setup();
+    const status = () => checkSignIns(db, clinic.id).level;
+    expect(status()).toBe("fail");
+    const owner = addStaff(db, clinic.id, { phone: "919811111111", role: "owner", name: "Demo owner" });
+    if (!owner.ok) throw new Error(owner.error);
+    expect(status()).toBe("fail");
+    setPassword(db, owner.user, "fictional-setup-only");
+    expect(status()).toBe("ok");
+    addStaff(db, clinic.id, { phone: "919822222222", role: "staff", name: "Demo staff" });
+    expect(status()).toBe("warn");
+  });
+
+  it("blocks standby, missing operator details and unverified retention", () => {
+    const checks = checkSettings({ ...env, standby: true, hostingProvider: "", offsiteRetentionDays: 0 }, realClinic());
+    expect(checks.filter(c => c.level === "fail").map(c => c.name)).toEqual(["STANDBY_MODE", "Privacy settings", "Off-site retention"]);
+  });
+
+  it("checks the deployed demo, scheduler and both policy pages", async () => {
+    for (const opts of [{ demo: true }, { scheduler: false }]) {
+      const results = await checkServer(deps(fakeFetch(opts)), env);
+      expect(results.find(r => r.name === "Server /health")?.level).toBe("fail");
+    }
+    const stale = await checkServer(deps(fakeFetch({ stale: true })), env);
+    expect(stale.filter(r => r.level === "fail").map(r => r.name)).toEqual(["Server /privacy", "Server /data-deletion"]);
   });
 
   it("passes a real clinic", () => {
@@ -148,7 +183,7 @@ describe("preflight against Meta", () => {
 
   it("catches a server still in demo mode or with another verify token", async () => {
     const r = await checkServer(deps(fakeFetch({ live: false, verify: "other" })), env);
-    expect(r.map((x) => x.level)).toEqual(["fail", "fail"]);
+    expect(r.filter(x => x.level === "fail").map(x => x.name)).toEqual(["Server /health", "Webhook verify"]);
   });
 
   it("reports a Claude key or model problem", async () => {

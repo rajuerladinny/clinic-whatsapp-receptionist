@@ -1,6 +1,9 @@
 // Go-live checks: is this server, this clinic and this WhatsApp account ready for real
 // patients? Run with `npm run preflight -- <clinic-id>` (see docs/GO-LIVE.md).
 // Every check only reads, except the optional test alert, which sends one template.
+import { listStaff } from "./auth.js";
+import type { Db } from "./db.js";
+import { deletionPage, policyFacts, privacyPage } from "./privacy.js";
 import type { ClinicProfile } from "./clinic.js";
 import { depositsOn } from "./deposits.js";
 import { doctorsOf, multiDoctor } from "./doctors.js";
@@ -26,6 +29,12 @@ export interface PreflightEnv {
   sarvamApiKey?: string;
   aiModel: string;
   demoMode: boolean;
+  standby?: boolean;
+  operatorName?: string;
+  privacyEmail?: string;
+  hostingProvider?: string;
+  backupKeep?: number;
+  offsiteRetentionDays?: number;
 }
 
 export interface PreflightDeps {
@@ -52,6 +61,16 @@ export function expectedTemplates(clinic: ClinicProfile): { name: string; params
   ];
 }
 
+export function checkSignIns(db: Db, clinicId: string): CheckResult {
+  const users = listStaff(db, clinicId);
+  const owners = users.filter(u => u.role === "owner" && u.password_hash);
+  const name = "Dashboard sign-ins";
+  if (!owners.length) return { level: "fail", name, detail: "An active owner must finish password setup. See npm run add-staff." };
+  const pending = users.filter(u => !u.password_hash).length;
+  return { level: pending ? "warn" : "ok", name,
+    detail: `${owners.length} active owner(s), ${users.length - pending} completed sign-in(s), ${pending} pending invitation(s).` };
+}
+
 export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckResult[] {
   const out: CheckResult[] = [];
   const add = (level: Level, name: string, detail: string) => out.push({ level, name, detail });
@@ -68,6 +87,8 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   add(env.anthropicApiKey ? "ok" : "warn", "ANTHROPIC_API_KEY", env.anthropicApiKey ? "set" : "not set here; fine only if the server signs in to Claude another way.");
   if (!env.backupS3Url) {
     add("warn", "Backups", "local copies only (same disk as the database). Set BACKUP_S3_URL and the other BACKUP_ settings for an off-site copy (docs/GO-LIVE.md).");
+  } else if (!URL.canParse(env.backupS3Url) || new URL(env.backupS3Url).protocol !== "https:") {
+    add("fail", "Backups", "Set a valid HTTPS bucket URL.");
   } else if (!env.backupEncryptionKey || !/^[0-9a-f]{64}$/i.test(env.backupEncryptionKey)) {
     add("fail", "Backups", "BACKUP_ENCRYPTION_KEY must be 64 hex characters (openssl rand -hex 32); without it nothing is uploaded.");
   } else if (!env.backupS3AccessKeyId || !env.backupS3SecretAccessKey) {
@@ -76,7 +97,17 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
   if (!clinic.voiceNotes) add("ok", "Voice notes", "turned off for this clinic (voiceNotes: false); patients are asked to type.");
   else if (env.sarvamApiKey) add("ok", "Voice notes", "SARVAM_API_KEY set; voice notes up to about 30 seconds are turned into text.");
   else add("warn", "Voice notes", "SARVAM_API_KEY not set, so voice notes get a \"please type\" reply and a staff alert.");
-  if (env.demoMode) add("warn", "DEMO_MODE", "on: /demo/<clinic> is public. Fine for sales visits; turn it off once a real clinic is live.");
+  if (env.demoMode) add("fail", "DEMO_MODE", "Disable the public demo before the pilot.");
+  if (env.standby) add("fail", "STANDBY_MODE", "Standby is for recovery only. Check the host cutover plan.");
+  if (!env.operatorName?.trim() || !env.hostingProvider?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.privacyEmail ?? "")) {
+    add("fail", "Privacy settings", "Set OPERATOR_NAME, HOSTING_PROVIDER and a valid PRIVACY_EMAIL.");
+  }
+  if (env.backupKeep !== undefined && (!Number.isSafeInteger(env.backupKeep) || env.backupKeep < 1)) {
+    add("fail", "Backup copies", "BACKUP_KEEP must be a positive whole number of local copies.");
+  }
+  if (env.backupS3Url && (!Number.isSafeInteger(env.offsiteRetentionDays) || (env.offsiteRetentionDays ?? 0) <= 0)) {
+    add("fail", "Off-site retention", "Verify the bucket lifecycle and set BACKUP_S3_RETENTION_DAYS to its expiry in days.");
+  }
 
   if (clinic.staffPhones.length === 0) add("fail", "Staff phones", "none: nobody would get hand-over alerts or the nightly summary.");
   else add("ok", "Staff phones", clinic.staffPhones.map((p) => `+${p}`).join(", "));
@@ -125,7 +156,7 @@ export function checkSettings(env: PreflightEnv, clinic: ClinicProfile): CheckRe
     add("ok", "Advance deposits", `Rs ${pay.depositRupees}, slot held ${pay.holdMinutes} min. Razorpay webhook URL: ${env.publicBaseUrl}/payments/razorpay/${clinic.id} (event payment_link.paid).`);
   }
   if (/smile dental|example/i.test(clinic.name) || clinic.phoneNumberId === "000000000000000") {
-    add("warn", "Clinic details", `"${clinic.name}" looks like the demo clinic. Replace it with the real clinic's details.`);
+    add("fail", "Clinic details", `"${clinic.name}" looks like the demo clinic. Replace it with the real clinic's details.`);
   }
   return out;
 }
@@ -199,10 +230,13 @@ export async function checkServer(deps: PreflightDeps, env: PreflightEnv): Promi
   const out: CheckResult[] = [];
   if (!/^https:\/\//.test(env.publicBaseUrl)) return out;
   try {
-    const health: any = await (await deps.fetch(`${env.publicBaseUrl}/health`)).json();
-    out.push(health?.whatsapp === "live"
-      ? { level: "ok", name: "Server /health", detail: "running, WhatsApp live" }
-      : { level: "fail", name: "Server /health", detail: "running but in demo mode: set WHATSAPP_TOKEN on the server and restart it." });
+    const response = await deps.fetch(`${env.publicBaseUrl}/health`, { redirect: "error" });
+    const health: any = await response.json();
+    const ready = response.ok && health?.ok === true && health.whatsapp === "configured" &&
+      health.scheduler === true && health.standby === false && health.demo === false;
+    out.push(ready
+      ? { level: "ok", name: "Server /health", detail: "Scheduler enabled, demo off, WhatsApp token configured. Device delivery still needs testing." }
+      : { level: "fail", name: "Server /health", detail: "Check the deployed version, token, standby mode, scheduler and demo settings." });
     const b = health?.backup;
     if (b && typeof b === "object") {
       out.push(b.ok
@@ -215,9 +249,23 @@ export async function checkServer(deps: PreflightDeps, env: PreflightEnv): Promi
     out.push({ level: "fail", name: "Server /health", detail: `not reachable: ${(err as Error).message}` });
     return out;
   }
+  const facts = policyFacts(env);
+  for (const [path, expected] of [["/privacy", privacyPage(facts)], ["/data-deletion", deletionPage(facts)]]) {
+    const name = "Server " + path;
+    try {
+      const res = await deps.fetch(env.publicBaseUrl + path, { redirect: "error" });
+      const article = (html: string) => html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0]?.replace(/\s+/g, " ");
+      const actual = article(await res.text());
+      out.push(res.ok && res.headers.get("content-type")?.includes("text/html") && actual && actual === article(expected)
+        ? { level: "ok", name, detail: "Public page matches the configured policy." }
+        : { level: "fail", name, detail: "Missing or different from the configured policy. Check the host, contact and backup settings." });
+    } catch {
+      out.push({ level: "fail", name, detail: "Public policy page not reachable." });
+    }
+  }
   try {
     const challenge = String(Date.now());
-    const res = await deps.fetch(`${env.publicBaseUrl}/webhook?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(env.whatsappVerifyToken)}&hub.challenge=${challenge}`);
+    const res = await deps.fetch(`${env.publicBaseUrl}/webhook?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(env.whatsappVerifyToken)}&hub.challenge=${challenge}`, { redirect: "error" });
     out.push(res.ok && (await res.text()) === challenge
       ? { level: "ok", name: "Webhook verify", detail: "the server accepts this verify token" }
       : { level: "fail", name: "Webhook verify", detail: "the server's WHATSAPP_VERIFY_TOKEN differs from the one here." });

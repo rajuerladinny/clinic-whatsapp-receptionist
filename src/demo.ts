@@ -96,7 +96,7 @@ form button:disabled{opacity:.6}
 <header class="top"><div class="av">${esc(initials(clinic.name))}</div>
  <div class="who"><b>${esc(clinic.name)}</b><span id="status">online</span></div></header>
 <div id="log" aria-live="polite">
- <div class="note">Demo: this works like the clinic's WhatsApp, but no real messages are sent.</div>
+ <div class="note">Use fictional details only. The AI may process your messages, but no real messages are sent. This chat expires after 30 minutes of inactivity.</div>
  <div class="day">Today</div>
  <div class="typing" id="typing"><i></i><i></i><i></i></div>
 </div>
@@ -104,7 +104,6 @@ form button:disabled{opacity:.6}
  <button id="go" aria-label="Send"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></form>
 </div><script>
 ${CLIENT_JS}
-var from = "9199" + String(Math.floor(Math.random()*1e8)).padStart(8,"0");
 var log = document.getElementById("log"), typing = document.getElementById("typing");
 var status = document.getElementById("status"), input = document.getElementById("t"), go = document.getElementById("go");
 var last = "";
@@ -145,7 +144,8 @@ async function send(text, buttonPayload, label){
   add(label || text, "me");
   busy(true);
   try {
-    var r = await fetch(location.pathname.replace(/\\/$/, "") + "/send", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({from:from, text:text, buttonPayload:buttonPayload})});
+    var r = await fetch(location.pathname.replace(/\\/$/, "") + "/send", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text:text, buttonPayload:buttonPayload})});
+    if (!r.ok) { busy(false); add("The demo is busy. Please try again later.", "bot"); return; }
     var j = await r.json();
     busy(false);
     (j.replies || []).forEach(function(x){ add(x.text, "bot", x.buttons); });

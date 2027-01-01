@@ -62,6 +62,11 @@ export const config = {
   // Rupees per US dollar, for AI and server prices.
   usdToInr: Number(env("USD_TO_INR", "88")),
 
+  // Standby serves only the health and policy pages. No access to the persistent database.
+  standby: env("STANDBY_MODE", "false") !== "false",
+  hostingProvider: env("HOSTING_PROVIDER"),
+  offsiteRetentionDays: Number(env("BACKUP_S3_RETENTION_DAYS", "0")),
+
   // Demo chat page at /demo/<clinicId> for showing doctors how it works.
   demoMode: env("DEMO_MODE", "false") === "true",
 };

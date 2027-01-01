@@ -49,6 +49,9 @@ clinic-whatsapp-receptionist/
 |---|---|
 | `src/index.ts` | Starts the server and the scheduler |
 | `src/config.ts` | Environment variables |
+| `src/host.ts` | Standby isolation and single-process scheduler lock on the active disk |
+| `src/demo-router.ts` | Separate fictional calendar, chat and outbox for each demo session |
+| `src/verify-restore.ts` | Temporary restore and source comparison for `npm run verify-restore` |
 | `src/server.ts` | Routes: `/webhook`, `/payments/razorpay/<clinic>`, `/dashboard`, `/demo`, `/privacy`, `/data-deletion`, `/health` |
 | `src/site.ts` | Public homepage at `/` (product name, features, business contact details from settings) |
 | `src/privacy.ts` | Public privacy policy and data deletion pages, written from what the code stores |

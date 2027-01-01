@@ -14,7 +14,7 @@ if (!file) {
 try {
   const r = restoreBackup(file, to, config.backupEncryptionKey || undefined);
   console.log(`Restored to ${to}: database check passed, ${r.clinics} clinic(s), ${r.appointments} appointment(s).`);
-  console.log(`To use it: stop the server, keep the current database file aside, move ${to} into its place (DATABASE_PATH), and start the server.`);
+  console.log("Before activation, verify the restored data and reconcile deletions. See docs/HOST-CUTOVER.md.");
 } catch (err) {
   console.error(`Restore failed: ${(err as Error).message}`);
   process.exitCode = 1;

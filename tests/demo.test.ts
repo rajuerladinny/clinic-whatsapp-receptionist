@@ -39,17 +39,18 @@ describe("the demo page", () => {
     expect(html).toContain("Smile Dental Clinic");
     expect(html).toContain("no real messages are sent");
     expect(html).toContain("function waFormat");
+    expect(demoPage(exampleClinic({ name: 'Dr <Rao> "Smiles"' }))).toContain("Dr &lt;Rao&gt; &quot;Smiles&quot;");
     expect(html).toContain("max-width:480px");
   });
 
-  it("is served at /demo/<clinic> and escapes the clinic name", async () => {
+  it("uses only the fictional clinic even if the host has the same clinic id", async () => {
     const s = setup([], { name: 'Dr <Rao> "Smiles"' });
     const server = createServer(s.ctx, { demo: true }).listen(0);
     await new Promise((r) => server.once("listening", r));
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const html = await (await fetch(`${base}/demo/${s.clinic.id}`)).text();
-      expect(html).toContain("Dr &lt;Rao&gt; &quot;Smiles&quot;");
+      expect(html).toContain("Smile Dental Clinic");
       expect(html).not.toContain("<Rao>");
     } finally { server.close(); }
   });

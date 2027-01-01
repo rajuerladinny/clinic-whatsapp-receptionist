@@ -10,6 +10,7 @@
     "delete-patient": "tsx scripts/delete-patient.ts",
     "preflight": "tsx scripts/preflight.ts",
     "backup": "tsx scripts/backup.ts",
+    "verify-restore": "node --import tsx scripts/verify-restore.ts",
     "restore-backup": "tsx scripts/restore-backup.ts",
     "test": "vitest run",
     "typecheck": "tsc"

@@ -20,4 +20,3 @@ const db = openDb(config.databasePath);
 upsertClinic(db, parsed.data);
 console.log(`Saved clinic "${parsed.data.name}" (${parsed.data.id}).`);
 console.log(`Dashboard: ${config.publicBaseUrl}/dashboard/${parsed.data.id}?k=${parsed.data.dashboardKey}`);
-if (config.demoMode) console.log(`Demo chat: ${config.publicBaseUrl}/demo/${parsed.data.id}`);

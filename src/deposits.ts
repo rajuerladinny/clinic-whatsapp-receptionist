@@ -4,7 +4,8 @@ import {
   type Appointment, type Db, type Payment, addMessage, expiredHolds, getAppointment, getPatient, insertPayment, paymentByLink,
   paymentForAppointment, reusableDeposit, setAppointmentStatus, updatePayment, upcomingForPatient,
 } from "./db.js";
-import { type AppCtx, raiseHandover } from "./handler.js";
+import type { AppCtx } from "./handler.js";
+import { queueHandover, queueText, raiseHandover, sendQueued } from "./notifications.js";
 import { friendly } from "./time.js";
 
 const MIN = 60 * 1000;
@@ -63,9 +64,10 @@ export async function sendDepositLinks(ctx: AppCtx, clinic: ClinicProfile, booke
     const p = paymentForAppointment(ctx.db, appt.id);
     if (!p || p.status !== "new" || p.appointment_id !== appt.id) continue;
     const patient = getPatient(ctx.db, clinic.id, appt.wa_id);
+    let link;
     try {
       if (!ctx.payments) throw new Error("no payment gateway on this server");
-      const link = await ctx.payments.createLink(clinic, {
+      link = await ctx.payments.createLink(clinic, {
         amountPaise: p.amount_paise,
         expiresAt: p.hold_until,
         referenceId: `appt-${appt.id}-pay-${p.id}`,
@@ -73,19 +75,22 @@ export async function sendDepositLinks(ctx: AppCtx, clinic: ClinicProfile, booke
         customer: { name: patient?.name || appt.patient_name, contact: `+${appt.wa_id}` },
         notes: { clinic_id: clinic.id, appointment_id: String(appt.id) },
       });
-      updatePayment(ctx.db, p.id, now, { status: "awaiting", link_id: link.id, short_url: link.shortUrl });
-      const minutes = Math.max(1, Math.floor((p.hold_until - now) / MIN));
-      const amount = rupees(p.amount_paise);
-      const text = messages(languageFor(clinic.languages, patient?.language)).depositHold(minutes, amount, link.shortUrl, clinic.payments.note);
-      await ctx.sender.sendText(clinic, appt.wa_id, text);
-      addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
     } catch (err) {
       // The booking stands without a deposit rather than losing the patient.
       updatePayment(ctx.db, p.id, now, { status: "failed" });
       addMessage(ctx.db, clinic.id, appt.wa_id, "system",
         `The payment link for appointment #${appt.id} could not be created, so it was kept without a deposit.`, now);
       ctx.log?.(`Payment link failed for appointment ${appt.id}`, err);
+      continue;
     }
+    const minutes = Math.max(1, Math.floor((p.hold_until - now) / MIN));
+    const amount = rupees(p.amount_paise);
+    const text = messages(languageFor(clinic.languages, patient?.language)).depositHold(minutes, amount, link.shortUrl, clinic.payments.note);
+    const id = ctx.db.transaction(() => {
+      updatePayment(ctx.db, p.id, now, { status: "awaiting", link_id: link.id, short_url: link.shortUrl });
+      return queueText(ctx.db, clinic.id, appt.wa_id, text, now);
+    })();
+    await sendQueued(ctx, [id], now);
   }
 }
 
@@ -125,25 +130,40 @@ export async function afterCancel(ctx: AppCtx, clinic: ClinicProfile, appointmen
 export async function releaseUnpaidHolds(ctx: AppCtx, clinics: Map<string, ClinicProfile>, now: number) {
   for (const p of expiredHolds(ctx.db, now - HOLD_GRACE_MS)) {
     const clinic = clinics.get(p.clinic_id);
-    updatePayment(ctx.db, p.id, now, { status: "expired" });
     if (!clinic) continue;
-    await cancelLinkQuietly(ctx, clinic, p);
-    const appt = getAppointment(ctx.db, p.appointment_id);
-    if (!appt || (appt.status !== "booked" && appt.status !== "confirmed")) continue;
-    setAppointmentStatus(ctx.db, appt.id, "cancelled");
-    const when = friendly(appt.date, appt.time);
-    await tell(ctx, clinic, p.wa_id, msgsFor(ctx, clinic, p.wa_id).depositReleased(when), now);
+    const ids = ctx.db.transaction(() => {
+      // A signed payment may have arrived while a previous link was being cancelled.
+      const current = paymentForAppointment(ctx.db, p.appointment_id);
+      if (current?.id !== p.id || current.status !== p.status) return [];
+      updatePayment(ctx.db, p.id, now, { status: "expired" });
+      const appt = getAppointment(ctx.db, p.appointment_id);
+      if (!appt || (appt.status !== "booked" && appt.status !== "confirmed")) return [];
+      setAppointmentStatus(ctx.db, appt.id, "cancelled");
+      const when = friendly(appt.date, appt.time);
+      return [queueText(ctx.db, clinic.id, p.wa_id, msgsFor(ctx, clinic, p.wa_id).depositReleased(when), now)];
+    })();
+    if (ids.length) await Promise.all([cancelLinkQuietly(ctx, clinic, p), sendQueued(ctx, ids, now)]);
   }
 }
 
 /** Razorpay says a payment link was paid. Safe to call more than once for the same link. */
 export async function handlePaid(ctx: AppCtx, clinic: ClinicProfile, linkId: string, razorpayPaymentId: string, now: number) {
-  const p = paymentByLink(ctx.db, clinic.id, linkId);
-  if (!p) {
-    ctx.log?.(`Razorpay paid notice for unknown link ${linkId} (${clinic.id})`);
-    return;
-  }
-  if (p.status === "paid" || p.status === "refund_due") return; // already handled
+  const ids = recordPaid(ctx, clinic, linkId, razorpayPaymentId, now);
+  if (ids) await sendQueued(ctx, ids, now);
+}
+
+// The payment itself is the durable duplicate marker. Commit both the booking
+// change and all notifications in one transaction before acknowledging Razorpay.
+export function recordPaid(ctx: AppCtx, clinic: ClinicProfile, linkId: string, paymentId: string, now: number) {
+  return ctx.db.transaction(() => {
+    const p = paymentByLink(ctx.db, clinic.id, linkId);
+    if (!p) return undefined;
+    if (p.status === "paid" || p.status === "refund_due") return [];
+    return applyPayment(ctx, clinic, p, paymentId, now);
+  })();
+}
+
+function applyPayment(ctx: AppCtx, clinic: ClinicProfile, p: Payment, razorpayPaymentId: string, now: number) {
   const wasHeld = p.status === "new" || p.status === "awaiting";
   const appt = getAppointment(ctx.db, p.appointment_id);
   const active = appt && (appt.status === "booked" || appt.status === "confirmed");
@@ -153,14 +173,12 @@ export async function handlePaid(ctx: AppCtx, clinic: ClinicProfile, linkId: str
   const amount = rupees(p.amount_paise);
   if (wasHeld && active) {
     setAppointmentStatus(ctx.db, appt.id, "confirmed");
-    await tell(ctx, clinic, p.wa_id, msgsFor(ctx, clinic, p.wa_id).paidConfirmed(amount, friendly(appt.date, appt.time)), now);
-    return;
+    return [queueText(ctx.db, clinic.id, p.wa_id, msgsFor(ctx, clinic, p.wa_id).paidConfirmed(amount, friendly(appt.date, appt.time)), now)];
   }
   // Paid after the slot was released, or after staff skipped the deposit or the visit was cancelled.
-  const patient = getPatient(ctx.db, clinic.id, p.wa_id);
-  await raiseHandover(ctx, clinic, p.wa_id, patient?.name ?? null, "unanswered",
-    `Paid ${amount} after the slot${appt ? ` (${friendly(appt.date, appt.time)})` : ""} was released or cancelled. Rebook the patient, or refund in Razorpay.`);
-  await tell(ctx, clinic, p.wa_id, msgsFor(ctx, clinic, p.wa_id).paidTooLate(amount), now);
+  const ids = queueHandover(ctx.db, clinic, p.wa_id, "unanswered",
+    `Paid ${amount} after the slot${appt ? ` (${friendly(appt.date, appt.time)})` : ""} was released or cancelled. Rebook the patient, or refund in Razorpay.`, now);
+  return [...ids, queueText(ctx.db, clinic.id, p.wa_id, msgsFor(ctx, clinic, p.wa_id).paidTooLate(amount), now)];
 }
 
 /** Staff chose to skip the deposit for this appointment: the slot stays booked. */
@@ -204,13 +222,4 @@ async function cancelLinkQuietly(ctx: AppCtx, clinic: ClinicProfile, p: Payment)
 /** Fixed messages in this patient's language. */
 function msgsFor(ctx: AppCtx, clinic: ClinicProfile, waId: string) {
   return messages(languageFor(clinic.languages, getPatient(ctx.db, clinic.id, waId)?.language));
-}
-
-async function tell(ctx: AppCtx, clinic: ClinicProfile, waId: string, text: string, now: number) {
-  try {
-    await ctx.sender.sendText(clinic, waId, text);
-    addMessage(ctx.db, clinic.id, waId, "bot", text, now);
-  } catch (err) {
-    ctx.log?.(`Send failed to ${waId}`, err);
-  }
 }

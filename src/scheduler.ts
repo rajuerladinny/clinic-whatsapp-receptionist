@@ -8,7 +8,8 @@ import {
 } from "./db.js";
 import { awaitingDeposit, releaseUnpaidHolds } from "./deposits.js";
 import { runFollowUps } from "./followups.js";
-import { type AppCtx, dashboardLink } from "./handler.js";
+import { resumeNotifications } from "./notifications.js";
+import { type AppCtx, dashboardLink, processInbox } from "./handler.js";
 import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
 import { WhatsAppSendError } from "./whatsapp.js";
 
@@ -37,14 +38,12 @@ const running = new WeakSet<AppCtx["db"]>();
 export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now()): Promise<void> {
   if (running.has(ctx.db)) return;
   running.add(ctx.db);
-  try {
-    await runTick(ctx, now);
-  } finally {
-    running.delete(ctx.db);
-  }
+  // The inbox has its own per-chat claims. A slow model call must not block the next reminder tick.
+  await Promise.all([processInbox(ctx), runTick(ctx, now).finally(() => running.delete(ctx.db))]);
 }
 
 async function runTick(ctx: AppCtx, now: number) {
+  await resumeNotifications(ctx, now);
   const clinics = new Map(allClinics(ctx.db).map((c) => [c.id, c]));
   await releaseUnpaidHolds(ctx, clinics, now);
 

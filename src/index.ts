@@ -1,3 +1,5 @@
+import { recoverInbox } from "./inbox.js";
+import { recoverSends } from "./notifications.js";
 import { makeAnthropicClient } from "./ai.js";
 import { config, isWhatsAppLive } from "./config.js";
 import { allClinics } from "./db.js";
@@ -27,6 +29,10 @@ const ctx: AppCtx = {
 };
 
 const scheduler = !config.standby;
+if (scheduler) {
+  recoverSends(db, Date.now());
+  recoverInbox(db, Date.now());
+}
 createServer(ctx, { scheduler }).listen(config.port, () => {
   console.log(`Receptionist listening on port ${config.port}`);
   if (config.standby) return console.log("Standby. Only health and privacy pages are available.");

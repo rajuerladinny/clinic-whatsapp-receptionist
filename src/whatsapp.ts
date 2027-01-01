@@ -11,7 +11,7 @@ export interface WhatsAppSender {
   /** Approved template; needed when the 24-hour customer service window is closed. */
   sendTemplate(
     clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[], language?: string,
-  ): Promise<void>;
+  ): Promise<string | void>;
   /** One-time code through an approved Authentication template (the code also fills its copy-code button). */
   sendAuthCode(clinic: ClinicProfile, to: string, name: string, code: string): Promise<void>;
   /** Downloads a patient's media (e.g. a voice note) by its WhatsApp media id. */
@@ -60,7 +60,7 @@ export class CloudApiSender implements WhatsAppSender {
     quickReplyPayloads.forEach((payload, index) =>
       components.push({ type: "button", sub_type: "quick_reply", index: String(index), parameters: [{ type: "payload", payload }] }),
     );
-    await this.post(clinic, {
+    return this.post(clinic, {
       to,
       type: "template",
       template: { name, language: { code: language ?? clinic.templates.language }, components },
@@ -100,13 +100,15 @@ export class CloudApiSender implements WhatsAppSender {
   private async post(clinic: ClinicProfile, message: Record<string, unknown>) {
     const token = clinic.accessToken || config.whatsappToken;
     const res = await fetch(`${config.whatsappApiBase}/${clinic.phoneNumberId}/messages`, {
-      method: "POST",
+      method: "POST", signal: AbortSignal.timeout(15_000),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...message }),
     });
     if (!res.ok) {
       throw new WhatsAppSendError(res.status, (await res.text()).slice(0, 500));
     }
+    const body = await res.json().catch(() => undefined) as { messages?: { id?: string }[] } | undefined;
+    return body?.messages?.[0]?.id;
   }
 }
 

@@ -58,6 +58,9 @@ clinic-whatsapp-receptionist/
 | `src/whatsapp.ts` | Sending (Cloud API or in-memory outbox), media download, signature check, webhook parsing (messages, staff echoes, failed deliveries) |
 | `src/auth.ts` | Staff sign-ins: accounts, scrypt passwords, one-time setup links, password-reset codes sent on WhatsApp, sessions, wrong-password limits, activity log |
 | `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |
+| `src/inbox.ts` | Durable webhook intake, duplicate suppression, chat processing and interrupted work |
+| `src/notifications.ts` | Queued replies and per-recipient alerts, delivery failures and recovery |
+| `src/urgent.ts` | Emergency cues and fixed patient notices in nine languages |
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
 | `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
 | `src/booking.ts` | Free slots, transactional bookings and rescheduling, cancellations |
@@ -86,7 +89,9 @@ clinic-whatsapp-receptionist/
 | `messages` | Chat history (patient, bot, staff, system) |
 | `appointments` | Date, time, doctor, status, reminder flags |
 | `handovers` | Chats that need staff, open or resolved |
-| `seen_messages` | WhatsApp message ids already handled |
+| `inbox` | Events per clinic, with the payload and chat number cleared on completion |
+| `notifications` | Pending patient text and staff alert attempts, including provider IDs for failed delivery callbacks |
+| `seen_messages` | Legacy WhatsApp duplicate markers retained for upgrades |
 | `summary_recipients` | Nightly summary attempts and provider acceptance for each staff number |
 | `summaries_sent` | Older clinic-wide claims kept to avoid duplicate summaries after upgrading |
 | `payments` | Advance deposits: appointment, amount, hold end, Razorpay link, status (new, awaiting, paid, expired, cancelled, waived, failed, refund_due) |

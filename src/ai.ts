@@ -2,8 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { ClinicProfile } from "./clinic.js";
 import { availableSlots, bookAppointment, cancelForPatient, rescheduleAppointment } from "./booking.js";
 import { recordAiUsage } from "./costs.js";
+import { emergencyNotice } from "./urgent.js";
 import { config } from "./config.js";
-import { type Appointment, type Db, type MessageRow, setPatientLanguage, upcomingForPatient } from "./db.js";
+import { type Appointment, type Db, type MessageRow, getPatient, setPatientLanguage, upcomingForPatient } from "./db.js";
 import { LANGUAGES, isLang, languageFor, messages as fixedMessages } from "./i18n.js";
 import { depositNoteForCancel, depositsOn, planDeposit } from "./deposits.js";
 import { doctorLabel, doctorsOf, multiDoctor } from "./doctors.js";
@@ -223,6 +224,7 @@ export function historyToMessages(rows: MessageRow[]): Anthropic.MessageParam[] 
 
 export async function runReceptionist(opts: {
   client: MessagesClient;
+  onError?: (err: unknown) => void;
   db: Db;
   clinic: ClinicProfile;
   waId: string;
@@ -242,21 +244,35 @@ export async function runReceptionist(opts: {
   const local = localParts(now, clinic.timezone);
   const known = isLang(opts.language) ? `${LANGUAGES[opts.language]} (${opts.language})` : "not saved yet";
   const nowNote = `Today is ${friendly(local.date, local.time).split(",")[0]} ${local.date}, time now ${local.time} (${clinic.timezone}). Tomorrow is ${addDays(local.date, 1)}. Patient's language: ${known}.`;
-  const fallback = fixedMessages(languageFor(clinic.languages, opts.language)).fallback;
+  const lang = languageFor(clinic.languages, opts.language);
+  const fallback = fixedMessages(lang).fallback + "\n\n" + emergencyNotice(lang);
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const response = await client.messages.create({
-      model: config.aiModel,
-      max_tokens: 8000,
-      output_config: { effort: "low" },
-      system: [
-        { type: "text", text: buildSystemPrompt(clinic), cache_control: { type: "ephemeral" } },
-        { type: "text", text: nowNote },
-      ],
-      tools: toolsFor(clinic),
-      messages,
-    });
+    let response;
+    try {
+      response = await client.messages.create({
+        model: config.aiModel,
+        max_tokens: 8000,
+        output_config: { effort: "low" },
+        system: [
+          { type: "text", text: buildSystemPrompt(clinic), cache_control: { type: "ephemeral" } },
+          { type: "text", text: nowNote },
+        ],
+        tools: toolsFor(clinic),
+        messages,
+      });
+    } catch (err) {
+      // A previous round may already have booked or cancelled. Preserve its work
+      // so the handler can still process deposit links and refund alerts.
+      opts.onError?.(err);
+      result.handovers.push({ kind: "unanswered", reason: "AI service error. Check chat and bookings before calling back." });
+      result.reply = fallback;
+      return result;
+    }
     recordAiUsage(db, clinic.id, response.usage, now);
+    // An urgent text or staff takeover can arrive while the model is thinking.
+    const patient = getPatient(db, clinic.id, waId);
+    if (!patient || patient.paused_until > now) return result;
 
     if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
       result.handovers.push({ kind: "unanswered", reason: `AI could not answer (${response.stop_reason})` });
@@ -276,6 +292,10 @@ export async function runReceptionist(opts: {
       return result;
     }
 
+    if (toolUses.some(t => t.name === "handover_to_staff" && (t.input as { kind?: string })?.kind === "urgent")) {
+      result.handovers.push({ kind: "urgent", reason: "Possible emergency. Check chat immediately." });
+      return result;
+    }
     messages.push({ role: "assistant", content: response.content });
     const toolResults: Anthropic.ToolResultBlockParam[] = toolUses.map((t) => {
       try {

@@ -1,11 +1,13 @@
-import { clinicUsesLogins } from "./auth.js";
+import { acceptEvents, drainInbox } from "./inbox.js";
+import { emergencyNotice, urgentCue } from "./urgent.js";
+import { queueHandover, queueText, reply, sendQueued, staffDeliveryFailed } from "./notifications.js";
 import { type MessagesClient, runReceptionist } from "./ai.js";
 import { type Lang, fromLocale, languageFor, messages, scriptLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
-  type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, countPatientMessagesLike, getAppointment,
-  getFollowUp, getOrCreatePatient, getPatient, markSeen, matchesCalendar, recentMessages, setAppointmentStatus, setFollowUpStatus,
+  type Db, addHandover, addMessage, countBotRepliesSince, countPatientMessagesLike, getAppointment,
+  getFollowUp, getOrCreatePatient, getPatient, matchesCalendar, recentMessages, setAppointmentStatus, setFollowUpStatus,
   setPatientLanguage, setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
@@ -14,6 +16,8 @@ import type { PaymentGateway } from "./razorpay.js";
 import { audioSeconds, recordUsage } from "./costs.js";
 import { type Transcriber, VOICE_PREFIX } from "./voice.js";
 import type { InboundEvent, WhatsAppSender } from "./whatsapp.js";
+
+export { dashboardLink, raiseHandover } from "./notifications.js";
 
 export interface AppCtx {
   db: Db;
@@ -33,47 +37,25 @@ const MEDIA_LABEL: Record<string, string> = {
   audio: "voice note", image: "photo", video: "video", document: "document", location: "location", contacts: "contact",
 };
 
-const queues = new WeakMap<Db, Map<string, Promise<void>>>();
-/** Handle messages from one chat one at a time, in order. */
-function serial(db: Db, key: string, job: () => Promise<void>): Promise<void> {
-  const chains = queues.get(db) ?? new Map<string, Promise<void>>();
-  queues.set(db, chains);
-  const next = (chains.get(key) ?? Promise.resolve()).then(job, job);
-  chains.set(key, next);
-  const clear = () => { if (chains.get(key) === next) chains.delete(key); };
-  void next.then(clear, clear);
-  return next;
+export async function handleEvent(ctx: AppCtx, ev: InboundEvent) {
+  acceptEvents(ctx, [ev]);
+  await processInbox(ctx);
 }
 
-/**
- * Dashboard link for WhatsApp alerts and the nightly summary. Once the clinic uses personal
- * sign-ins the link carries no key: whoever opens it signs in first.
- */
-export function dashboardLink(db: Db, clinic: ClinicProfile, waId?: string): string {
-  const base = `${config.publicBaseUrl}/dashboard/${clinic.id}${waId ? `/chat/${waId}` : ""}`;
-  return clinicUsesLogins(db, clinic.id) ? base : `${base}?k=${clinic.dashboardKey}`;
+export function processInbox(ctx: AppCtx) {
+  return drainInbox(ctx, async (ctx, clinic, ev, complete, received) => {
+    if (ev.kind === "message") return handleMessage(ctx, clinic, ev, complete, received);
+    ctx.db.transaction(() => {
+      if (ev.kind === "failed") handleFailed(ctx, clinic, ev);
+      else handleEcho(ctx, clinic, ev);
+      complete();
+    })();
+  });
 }
 
-export async function handleEvent(ctx: AppCtx, ev: InboundEvent): Promise<void> {
-  const clinic = clinicByPhoneNumberId(ctx.db, ev.phoneNumberId);
-  if (!clinic) {
-    ctx.log?.(`No clinic for phone_number_id ${ev.phoneNumberId}; ignoring`);
-    return;
-  }
-  if (!markSeen(ctx.db, ev.id)) return; // duplicate delivery
-  if (ev.kind === "failed") return handleFailed(ctx, clinic, ev);
-  const waId = ev.kind === "echo" ? ev.to : ev.from;
-  await serial(ctx.db, `${clinic.id}:${waId}`, () =>
-    ev.kind === "echo" ? handleEcho(ctx, clinic, ev) : handleMessage(ctx, clinic, ev),
-  );
-}
-
-/**
- * A message we sent was not delivered. Log it, and note it in the patient's chat so staff
- * see it on the dashboard (staff numbers get no chat of their own, so only the log has it).
- */
 function handleFailed(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "failed" }>) {
   ctx.log?.(`WhatsApp delivery failed for ${clinic.id} to +${ev.to}: (${ev.code}) ${ev.title}`);
+  if (staffDeliveryFailed(ctx.db, clinic.id, ev.to, ev.id.slice("failed:".length))) return;
   if (!ev.to || clinic.staffPhones.includes(ev.to) || !getPatient(ctx.db, clinic.id, ev.to)) return;
   const reason = `WhatsApp could not deliver a message (${ev.code}: ${ev.title}). Please call the patient.`;
   addMessage(ctx.db, clinic.id, ev.to, "system", reason, ctx.now?.() ?? Date.now());
@@ -81,19 +63,19 @@ function handleFailed(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEve
 }
 
 /** Staff replied from the WhatsApp Business app: record it and let staff carry on. */
-async function handleEcho(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "echo" }>) {
+function handleEcho(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "echo" }>) {
   const now = ctx.now?.() ?? Date.now();
-  getOrCreatePatient(ctx.db, clinic.id, ev.to);
+  const patient = getOrCreatePatient(ctx.db, clinic.id, ev.to);
   addMessage(ctx.db, clinic.id, ev.to, "staff", ev.text, now);
-  setPausedUntil(ctx.db, clinic.id, ev.to, now + clinic.botPauseHours * HOUR);
+  setPausedUntil(ctx.db, clinic.id, ev.to, Math.max(patient.paused_until, now + clinic.botPauseHours * HOUR));
 }
 
-async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "message" }>) {
+async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "message" }>, complete: () => void, received: number) {
   const { db } = ctx;
   const now = ctx.now?.() ?? Date.now();
   const waId = ev.from;
   const patient = getOrCreatePatient(db, clinic.id, waId, ev.name);
-  touchInbound(db, clinic.id, waId, now);
+  touchInbound(db, clinic.id, waId, Math.max(patient.last_inbound_at, Math.min(received, ev.timestamp)));
   // A message in an Indian script tells us the patient's language; English letters don't.
   const typed = ev.text ? scriptLanguage(ev.text, clinic.languages, patient.language) : undefined;
   if (typed && typed !== patient.language) {
@@ -164,43 +146,65 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
     if (!label) return; // stickers, reactions and other events need no reply
     addMessage(db, clinic.id, waId, "patient", `[${label}]`, now);
     if (patient.paused_until > now) return;
-    if (voiceFailed) {
-      await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", "Patient sent a voice note that could not be turned into text. Please listen to it and call back.");
-      await reply(ctx, clinic, waId, messages(lang()).voiceFailed);
-      return;
-    }
-    await raiseHandover(ctx, clinic, waId, patient.name, "unanswered", `Patient sent a ${label}. Please check and call back.`);
-    await reply(ctx, clinic, waId, messages(lang()).media(label));
-    return;
+    const reason = voiceFailed ? "Patient sent a voice note that could not be turned into text. Please listen to it and call back."
+      : `Patient sent a ${label}. Please check and call back.`;
+    const body = voiceFailed ? messages(lang()).voiceFailed : messages(lang()).media(label);
+    const ids = db.transaction(() => [
+      ...queueHandover(db, clinic, waId, "unanswered", reason, now), queueText(db, clinic.id, waId, body, now),
+    ])();
+    return sendQueued(ctx, ids, now);
   }
 
-  addMessage(db, clinic.id, waId, "patient", text.slice(0, 2000), now);
-  if (patient.paused_until > now) return; // staff are handling this chat
+  const recordText = () => addMessage(db, clinic.id, waId, "patient", text.slice(0, 2000), now);
+  // Even during staff takeover or rate limiting, give a fixed emergency direction
+  // and persist every recipient before the first network request.
+  const escalate = async (urgent: boolean, recorded = false) => {
+    const ids = db.transaction(() => {
+      if (!recorded) recordText();
+      const reason = urgent ? "Possible emergency. Check the chat and contact the patient immediately." : "Reply limit reached. Check the chat and call back.";
+      const body = urgent ? emergencyNotice(lang()) : messages(lang()).fallback + "\n\n" + emergencyNotice(lang());
+      const paused = getPatient(db, clinic.id, waId)?.paused_until ?? 0;
+      setPausedUntil(db, clinic.id, waId, Math.max(paused, now + clinic.botPauseHours * HOUR));
+      const ids = [queueText(db, clinic.id, waId, body, now),
+        ...queueHandover(db, clinic, waId, urgent ? "urgent" : "unanswered", reason, now)];
+      complete();
+      return ids;
+    })();
+    await sendQueued(ctx, ids, now);
+  };
+  if (urgentCue(text)) return escalate(true);
+  recordText();
+  if ((getPatient(db, clinic.id, waId)?.paused_until ?? Infinity) > now) return; // staff are handling this chat
 
   if (countBotRepliesSince(db, clinic.id, waId, now - HOUR) >= config.aiMaxRepliesPerPatientPerHour) {
-    ctx.log?.(`Rate limit reached for ${clinic.id}:${waId}`);
-    return;
+    return escalate(false, true);
   }
 
-  let result;
-  try {
-    result = await runReceptionist({
-      client: ctx.ai, db, clinic, waId, history: recentMessages(db, clinic.id, waId, 20), now, language: patient.language,
-    });
-  } catch (err) {
-    ctx.log?.("AI error", err);
-    result = { reply: messages(lang()).fallback, handovers: [{ kind: "unanswered", reason: "AI service error" }], booked: [], cancelled: [] };
-  }
+  const result = await runReceptionist({
+    client: ctx.ai, db, clinic, waId, history: recentMessages(db, clinic.id, waId, 20), now, language: patient.language,
+    onError: err => ctx.log?.("AI error", err),
+  });
 
-  if (result.reply) await reply(ctx, clinic, waId, result.reply);
+  const current = getPatient(db, clinic.id, waId);
+  if (!current) return;
+  if (result.handovers.some(h => h.kind === "urgent")) {
+    await escalate(true, true);
+  } else if (current.paused_until <= now) {
+    const queuedAt = ctx.now?.() ?? Date.now();
+    const ids = db.transaction(() => {
+      const ids = result.reply ? [queueText(db, clinic.id, waId, result.reply, queuedAt)] : [];
+      for (const h of result.handovers) {
+        ids.push(...queueHandover(db, clinic, waId, h.kind, h.reason, queuedAt));
+        if (PAUSE_KINDS.has(h.kind)) setPausedUntil(db, clinic.id, waId, queuedAt + clinic.botPauseHours * HOUR);
+      }
+      return ids;
+    })();
+    await sendQueued(ctx, ids, queuedAt);
+  }
   // An in-place move keeps its deposit. For separate cancellations and new bookings,
   // process cancellations before creating links so a paid deposit can be reused.
   for (const id of result.cancelled) await afterCancel(ctx, clinic, id, now);
   await sendDepositLinks(ctx, clinic, result.booked, now);
-  for (const h of result.handovers) {
-    await raiseHandover(ctx, clinic, waId, patient.name, h.kind, h.reason);
-    if (PAUSE_KINDS.has(h.kind)) setPausedUntil(db, clinic.id, waId, now + clinic.botPauseHours * HOUR);
-  }
 }
 
 /**
@@ -225,29 +229,5 @@ async function transcribeVoiceNote(
   } catch (err) {
     ctx.log?.(`Voice note could not be transcribed for ${clinic.id}:${waId}`, err);
     return undefined;
-  }
-}
-
-async function reply(ctx: AppCtx, clinic: ClinicProfile, waId: string, text: string) {
-  try {
-    await ctx.sender.sendText(clinic, waId, text);
-    addMessage(ctx.db, clinic.id, waId, "bot", text, ctx.now?.() ?? Date.now());
-  } catch (err) {
-    ctx.log?.(`Send failed to ${waId}`, err);
-  }
-}
-
-export async function raiseHandover(
-  ctx: AppCtx, clinic: ClinicProfile, waId: string, name: string | null, kind: string, reason: string,
-) {
-  addHandover(ctx.db, clinic.id, waId, kind, reason);
-  const who = name ? `${name} (+${waId})` : `+${waId}`;
-  const label = kind === "urgent" ? `URGENT: ${reason}` : reason;
-  for (const staff of clinic.staffPhones) {
-    try {
-      await ctx.sender.sendTemplate(clinic, staff, clinic.templates.staffAlert, [who, label, dashboardLink(ctx.db, clinic, waId)]);
-    } catch (err) {
-      ctx.log?.(`Staff alert failed to ${staff}`, err);
-    }
   }
 }

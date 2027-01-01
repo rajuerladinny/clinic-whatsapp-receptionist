@@ -38,6 +38,26 @@ describe("webhook", () => {
     expect(s.sender.items.map((i) => i.text)).toEqual(["Namaste!"]);
   });
 
+  it("rolls back an entire signed batch and requests redelivery if the inbox write fails", async () => {
+    const s = setup();
+    const base = await start(s, { appSecret: "test" });
+    const body = JSON.stringify({ entry: [{ changes: [{ field: "messages", value: {
+      metadata: { phone_number_id: s.clinic.phoneNumberId },
+      messages: ["one", "two"].map(id => ({ from: "919811111111", id, type: "text", text: { body: id } })),
+    } }] }] });
+    const post = () => fetch(base + "/webhook", { method: "POST", body, headers: { "x-hub-signature-256": sign(body, "test") } });
+    s.db.exec(`CREATE TRIGGER fail_write BEFORE INSERT ON inbox WHEN NEW.event_id = 'two'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    expect((await post()).status).toBe(503);
+    expect(s.db.prepare("SELECT * FROM inbox").all()).toHaveLength(0);
+    expect(s.ai.requests).toHaveLength(0);
+    s.db.exec("DROP TRIGGER fail_write");
+    expect((await post()).status).toBe(200);
+    expect((await post()).status).toBe(200);
+    expect(s.ai.requests).toHaveLength(2);
+    expect(s.db.prepare("SELECT body FROM messages WHERE sender = 'patient' ORDER BY id").all()).toEqual([{ body: "one" }, { body: "two" }]);
+  });
+
   it("answers Meta's verification request", async () => {
     const base = await start(setup());
     const res = await fetch(`${base}/webhook?hub.mode=subscribe&hub.verify_token=change-me&hub.challenge=42`);

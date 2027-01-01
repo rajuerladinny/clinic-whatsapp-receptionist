@@ -115,9 +115,11 @@ export function restoreBackup(file: string, to: string, keyHex?: string): { clin
     data = decryptBackup(data, keyHex);
   }
   if (data[0] === 0x1f && data[1] === 0x8b) data = Buffer.from(zlib.gunzipSync(data));
-  if (fs.existsSync(to)) throw new Error(`${to} already exists; choose another file name`);
+  if (["", "-wal", "-shm", "-journal"].some(suffix => fs.existsSync(to + suffix))) {
+    throw new Error(`${to} or a SQLite sidecar already exists; choose another file name`);
+  }
   fs.mkdirSync(path.dirname(path.resolve(to)), { recursive: true });
-  fs.writeFileSync(to, data, { mode: 0o600 });
+  fs.writeFileSync(to, data, { mode: 0o600, flag: "wx" });
   try {
     return checkDatabase(to);
   } catch (err) {

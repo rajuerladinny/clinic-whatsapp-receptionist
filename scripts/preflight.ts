@@ -5,9 +5,9 @@ import fs from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { ClinicProfile } from "../src/clinic.js";
 import { config } from "../src/config.js";
-import { clinicUsesLogins, listStaff } from "../src/auth.js";
-import { clinicById, openDb } from "../src/db.js";
-import { type CheckResult, runPreflight } from "../src/preflight.js";
+import Database from "better-sqlite3";
+import { clinicById } from "../src/db.js";
+import { type CheckResult, checkSignIns, runPreflight } from "../src/preflight.js";
 import { CloudApiSender } from "../src/whatsapp.js";
 
 const args = process.argv.slice(2);
@@ -29,16 +29,18 @@ if (target.endsWith(".json")) {
   }
   clinic = parsed.data;
 } else {
-  const db = openDb(config.databasePath);
+  if (!fs.existsSync(config.databasePath)) {
+    console.error("No database found. Check DATABASE_PATH or run add-clinic for a new installation.");
+    process.exit(1);
+  }
+  const db = new Database(config.databasePath, { readonly: true, fileMustExist: true });
   clinic = clinicById(db, target);
   if (!clinic) {
     console.error(`No clinic "${target}" in ${config.databasePath}. Pass the clinic file instead, or run npm run add-clinic first.`);
     process.exit(1);
   }
-  const owners = listStaff(db, clinic.id).filter((u) => u.role === "owner" && u.password_hash).length;
-  signIns = clinicUsesLogins(db, clinic.id) && owners
-    ? { level: "ok", name: "Dashboard sign-ins", detail: `${listStaff(db, clinic.id).length} person(s), ${owners} owner(s)` }
-    : { level: "warn", name: "Dashboard sign-ins", detail: `none yet: staff share one link. Create the owner's sign-in with npm run add-staff -- ${clinic.id} <mobile> "<name>" --owner` };
+  signIns = checkSignIns(db, clinic.id);
+  db.close();
 }
 
 const claude = new Anthropic(config.anthropicApiKey ? { apiKey: config.anthropicApiKey } : {});
@@ -48,12 +50,11 @@ const results: CheckResult[] = await runPreflight(
   clinic,
 );
 
-if (signIns) results.push(signIns);
-results.push(config.operatorName && config.privacyEmail
-  ? { level: "ok", name: "Privacy pages", detail: `${config.publicBaseUrl}/privacy and /data-deletion name ${config.operatorName}` }
-  : { level: "warn", name: "Privacy pages", detail: "set OPERATOR_NAME and PRIVACY_EMAIL on Render, so /privacy and /data-deletion say who runs the service and where to write. Meta needs these pages to publish the app." });
+results.push(signIns ?? { level: "warn", name: "Dashboard sign-ins", detail: "File check only. Run preflight with the installed clinic ID to verify sign-ins." });
 
-if (sendTest) {
+if (sendTest && (config.standby || config.demoMode || !signIns || results.some(r => r.level === "fail"))) {
+  results.push({ level: "fail", name: "Test alert", detail: "Skipped until preflight passes for an installed clinic on the active host." });
+} else if (sendTest) {
   try {
     await new CloudApiSender().sendTemplate(clinic, sendTest, clinic.templates.staffAlert, [
       "Preflight test", "This is a test alert from the receptionist setup. No action needed.", `${config.publicBaseUrl}/health`,
@@ -69,5 +70,5 @@ console.log(`\nGo-live check for ${clinic.name} (${clinic.id})\n`);
 for (const r of results) console.log(`${icon[r.level]} ${r.name}: ${r.detail}`);
 const fails = results.filter((r) => r.level === "fail").length;
 const warns = results.filter((r) => r.level === "warn").length;
-console.log(`\n${fails ? `${fails} problem(s) to fix` : "Ready for a live test"}${warns ? `, ${warns} warning(s)` : ""}.`);
+console.log(`\n${fails ? `${fails} problem(s) to fix` : signIns ? "Ready for a controlled test" : "File checks only. Verify the installed clinic before testing"}${warns ? `, ${warns} warning(s)` : ""}.`);
 process.exit(fails ? 1 : 0);

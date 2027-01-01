@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { deletePatientData, openDb, addMessage, getOrCreatePatient, insertAppointment, addHandover } from "../src/db.js";
 import { deletionPage, privacyPage, type PolicyFacts } from "../src/privacy.js";
 
-const facts: PolicyFacts = { operatorName: "Acme <Tech>", privacyEmail: "privacy@example.com", voiceNotes: true, offsiteBackups: false, backupDays: 7 };
+const facts: PolicyFacts = { operatorName: "Acme <Tech>", privacyEmail: "privacy@example.com", voiceNotes: true, offsiteBackups: false, hostingProvider: "Oracle Cloud", backupCopies: 7, offsiteRetentionDays: 30 };
 
 describe("privacy pages", () => {
   it("names the operator, escaped, and the contact email", () => {
@@ -21,11 +21,24 @@ describe("privacy pages", () => {
     expect(other).toContain("Off-site backup storage");
   });
 
+  it("shows the actual host and separates local copy counts from off-site expiry", () => {
+    expect(privacyPage(facts)).toContain("Oracle Cloud");
+    expect(privacyPage(facts)).not.toContain("Render");
+    expect(privacyPage({ ...facts, hostingProvider: "<Hosting>" })).toContain("&lt;Hosting&gt;");
+    for (const page of [privacyPage, deletionPage]) {
+      expect(page(facts)).not.toContain("expire copies after");
+      const html = page({ ...facts, offsiteBackups: true });
+      expect(html).toContain("7 local backup copies");
+      expect(html).toContain("expire copies after 30 days");
+    }
+  });
+
   it("still makes sense before the operator details are set", () => {
     const html = deletionPage({ ...facts, operatorName: "", privacyEmail: "" });
     expect(html).toContain("the clinic you messaged");
     expect(html).not.toContain("mailto:");
-    expect(html).toContain("7 days");
+    expect(html).toContain("7 local backup copies");
+    expect(html).not.toContain("7 days");
   });
 });
 

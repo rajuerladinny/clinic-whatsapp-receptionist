@@ -2,6 +2,7 @@ node_modules/
 data/
 *.db
 *.db-*
+*.scheduler.lock*
 .env
 clinics/*.json
 !clinics/example-clinic.json

@@ -6,7 +6,7 @@ checks most of them for you.
 
 ## 1. Before you start
 
-- [ ] The server runs on Render (see the README) and `https://<your-app>/health` answers.
+- [ ] Complete the [host cutover checks](HOST-CUTOVER.md) on Render or Oracle. Confirm one active scheduler.
 - [ ] You have a Claude API key from platform.claude.com (Settings > API keys).
 - [ ] You have a Meta Business account and a Meta developer app with the **WhatsApp** product.
 - [ ] The clinic agrees to a two-week trial, and you have filled in their clinic file
@@ -40,7 +40,8 @@ checks most of them for you.
 
 **Data deletion requests.** Run `npm run delete-patient -- <clinic-id> <number>` in Render's
 Shell to see what is stored, then again with `--yes` to delete it. The pages promise this
-within 30 days; backups age out after `BACKUP_KEEP` days.
+within 30 days. Keep a private record for later restore checks. Local backups rotate by copy
+count. Off-site expiry follows the bucket lifecycle rule.
 
 ## 3. Server settings (Render > Environment)
 
@@ -57,7 +58,10 @@ Add these on Render. Don't paste them in chat or commit them to the repository.
 | `PRIVACY_EMAIL` | an email you read, for privacy questions and deletion requests |
 | `SARVAM_API_KEY` | your Sarvam AI key (sign up at sarvam.ai), so voice notes are understood. Optional |
 | `OPERATOR_PHONES` | your own mobile with country code (e.g. `919800011111`), so the dashboard shows you a **Costs** page. Clinic staff never see it |
-| `DEMO_MODE` | `false` once a real clinic is live (it keeps `/demo` public) |
+| `DEMO_MODE` | `false` before the pilot |
+| `STANDBY_MODE` | `false` on the active host, `true` while preparing a replacement |
+| `HOSTING_PROVIDER` | actual provider displayed on the privacy page |
+| `BACKUP_S3_RETENTION_DAYS` | if off-site backups are on, the verified bucket expiry in days |
 
 Then, from Render's **Shell** tab, load the clinic and create the owner's dashboard sign-in:
 
@@ -89,7 +93,9 @@ all the templates are approved and match what the app sends, that the server is 
 the same verify token, and that the Claude key works for the configured model. It spends no
 Claude tokens and sends nothing.
 
-When it says "Ready for a live test", send one real staff alert to your own phone:
+The checks also require an owner with a password, the public demo switched off, a running
+scheduler and matching public policies. When it says "Ready for a controlled test", send
+one real staff alert to your own phone:
 
 ```bash
 npm run preflight -- <clinic-id> --send-test=91XXXXXXXXXX
@@ -203,8 +209,9 @@ approved in the clinic's language, or a staff phone that is not a test recipient
 8. For the first week, read every chat on the dashboard each evening. Note wrong or weak
    answers and fix the clinic file (FAQ, notes), then run `add-clinic` again.
 
-**To pause the bot at once:** clear `WHATSAPP_TOKEN` on Render. The server switches to demo
-mode, sends nothing, and the clinic's WhatsApp works as before for staff.
+**To pause the entire service**, set `STANDBY_MODE=true` and restart it. The dashboard
+and webhooks return 503, and automated reminders and backups stop. Arrange staff coverage
+and check for queued messages before resuming.
 
 ## Backups (do this before the first real clinic)
 
@@ -216,7 +223,7 @@ is lost. Set up an off-site copy too:
 2. Create an API token for it with **Object Read & Write** on that bucket only (R2 > Manage API
    tokens). Note the access key ID, secret, and the S3 endpoint
    (`https://<account-id>.r2.cloudflarestorage.com`).
-3. Add a lifecycle rule on the bucket to delete objects after, say, 30 days.
+3. Add and verify the bucket expiry rule. Set `BACKUP_S3_RETENTION_DAYS` to the verified period.
 4. Make an encryption key: `openssl rand -hex 32`. **Save it in a password manager.** Uploaded
    backups are encrypted with it and cannot be read without it.
 5. On Render, set `BACKUP_S3_URL=https://<account-id>.r2.cloudflarestorage.com/clinic-backups`,
@@ -225,16 +232,11 @@ is lost. Set up an off-site copy too:
    `BACKUP_S3_REGION=ap-south-1`.)
 6. From Render's **Shell**, run `npm run backup`. It should print "Uploaded (encrypted) as ...",
    and the file should appear in the bucket.
-7. Practise a restore once: download that file, then
-   `npm run restore-backup -- <file> ./data/restored.db` (with `BACKUP_ENCRYPTION_KEY` set). It
-   checks the copy and prints how many clinics and appointments it holds.
+7. Practise a restore with a fresh backup and a quiet source. Follow the
+   [verification and rollback steps](HOST-CUTOVER.md) before activating a restored database.
 
-`npm run preflight` shows whether off-site backups are set up and whether last night's backup worked.
-
-**If you ever need to restore:** stop the service, keep the current database file aside (rename
-it), move the restored file to `DATABASE_PATH` (`/var/data/receptionist.db` on Render), and start
-the service. Messages that arrived after the backup was taken are lost, so check the dashboard
-and call back recent patients.
+`npm run preflight` checks the configured backup settings and reports the latest backup
+status since restart. Verify the actual uploaded file and bucket expiry separately.
 
 ## 7. What to measure in the two weeks
 

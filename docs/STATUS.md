@@ -2,8 +2,9 @@
 
 Last updated: 1 January 2027
 
-**In one line:** the product is built and live on Render. Real WhatsApp messages are blocked only
-because Meta needs a **verified business** before the WhatsApp account can send or receive messages.
+**Pilot status** · PR #21 fixed booking and reminder errors. The last hosting update
+reported Render suspended. An active replacement host and end-to-end WhatsApp delivery
+remain unverified. Follow the [Milestone 2 host checklist](HOST-CUTOVER.md) before activation.
 
 ---
 
@@ -31,7 +32,7 @@ verify your business."**
 
 ## 2. Done
 
-### Product (all merged to `main`, live on Render)
+### Product changes merged into `main`
 
 | PR | What |
 |---|---|
@@ -54,12 +55,15 @@ verify your business."**
 | #16 | Public homepage at `/` |
 | #17 | Product renamed to **Swagatham** |
 | #18 | Shared instructions for AI coding tools (`AGENTS.md`) and handoff steps |
+| #19 | Pilot status and open actions |
+| #20 | Oracle setup and hosting guide |
+| #21 | Strict dates, transactional appointment moves and reminder retries |
 
-Checks: typecheck clean and 187 tests pass on the last code change; CI green on every PR.
+PR #21 passed typechecking and 215 tests with simulated services.
 
-### Hosting (Render)
+### Earlier Render setup, before suspension
 
-- Web service live at https://clinic-receptionist-724j.onrender.com, auto-deploys from `main`,
+- Web service previously configured at https://clinic-receptionist-724j.onrender.com with auto-deploy from `main` and a
   database on a persistent disk at `/var/data`.
 - Set on Render: Claude API key, WhatsApp permanent token, WhatsApp App secret, verify token,
   operator phone, `OPERATOR_NAME`, `PRIVACY_EMAIL`, `PRODUCT_NAME=Swagatham`.
@@ -116,15 +120,15 @@ Checks: typecheck clean and 187 tests pass on the last code change; CI green on 
 
 ### Hosting
 
-- [ ] Render service **suspended** by the owner to stop charges (January 2027). Move to Oracle
-      Cloud Always Free with `scripts/oracle-setup.sh` (guide: `docs/ORACLE.md`), then update the
-      webhook and privacy URLs in Meta, and delete the Render service once the new server works.
+- [ ] Confirm the current status of Render and Oracle. Record which host will be active.
+- [ ] Compare a separate restore with the source, verify sign-ins and policy pages, and
+      check that only the chosen host schedules messages. Keep the old disk for rollback.
 
 ### Website
 
 - [ ] Add on Render once there is a registered address: `BUSINESS_ADDRESS`, `BUSINESS_PHONE`
       (exactly as on the registration document), and check `OPERATOR_NAME` matches it exactly.
-- [ ] Add `SITE_DEMO_CLINIC=smile-dental-demo` to show the "Try the live demo" buttons.
+- [ ] Keep the pilot demo disabled. Use a separate test deployment for the fictional example.
 - [ ] Optional: buy a domain (for example swagatham.in, if free) and point it at the Render service.
       swagatham.com is taken; swagathamhealth.com and getswagatham.com looked free.
 - [ ] Check "Swagatham" in the Indian trademark search (ipindia.gov.in) before buying a domain.
@@ -143,7 +147,7 @@ Checks: typecheck clean and 187 tests pass on the last code change; CI green on 
 
 ---
 
-## 4. Useful links and commands
+## 4. Previous Render links and useful commands
 
 - Website: https://clinic-receptionist-724j.onrender.com/
 - Demo chat: https://clinic-receptionist-724j.onrender.com/demo/smile-dental-demo

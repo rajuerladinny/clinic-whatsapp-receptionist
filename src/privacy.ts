@@ -4,7 +4,7 @@
 
 import { esc, page } from "./views.js";
 
-export const POLICY_UPDATED = "23 December 2026";
+export const POLICY_UPDATED = "1 January 2027";
 
 export interface PolicyFacts {
   /** Business that runs the service (OPERATOR_NAME); empty if not set yet. */
@@ -15,8 +15,30 @@ export interface PolicyFacts {
   voiceNotes: boolean;
   /** A copy of the database goes to off-site storage each night. */
   offsiteBackups: boolean;
-  /** Nightly backups kept, in days. */
-  backupDays: number;
+  hostingProvider: string;
+  backupCopies: number;
+  /** Operator-reported storage lifecycle rule, separate from local pruning. */
+  offsiteRetentionDays: number;
+}
+
+export function policyFacts(settings: {
+  operatorName?: string; privacyEmail?: string; sarvamApiKey?: string; backupS3Url?: string;
+  hostingProvider?: string; backupKeep?: number; offsiteRetentionDays?: number;
+}): PolicyFacts {
+  return {
+    operatorName: settings.operatorName ?? "", privacyEmail: settings.privacyEmail ?? "",
+    voiceNotes: !!settings.sarvamApiKey, offsiteBackups: !!settings.backupS3Url,
+    hostingProvider: settings.hostingProvider ?? "", backupCopies: Math.max(1, settings.backupKeep || 7),
+    offsiteRetentionDays: settings.offsiteRetentionDays ?? 0,
+  };
+}
+
+function retention(f: PolicyFacts): string {
+  const local = `We keep up to ${f.backupCopies} local backup copies. Older copies are removed as new backups are made.`;
+  const remote = Number.isSafeInteger(f.offsiteRetentionDays) && f.offsiteRetentionDays > 0
+    ? `The off-site storage policy is set to expire copies after ${f.offsiteRetentionDays} days.`
+    : "The off-site storage provider applies a separate retention policy. Contact us for details.";
+  return `${local} Deleted records may remain in earlier backups until those copies expire or are replaced.${f.offsiteBackups ? " " + remote : ""}`;
 }
 
 const DOC_CSS = `
@@ -47,7 +69,7 @@ export function privacyPage(f: PolicyFacts): string {
   const helpers = [
     "<li><b>Meta (WhatsApp)</b> carries the messages between you and the clinic. WhatsApp's own privacy policy applies to your use of WhatsApp.</li>",
     "<li><b>Anthropic (Claude AI)</b> reads your messages and the clinic's details to write the receptionist's replies. Under Anthropic's commercial terms, it does not use this data to train its models.</li>",
-    "<li><b>Render</b> hosts the server and the database where your information is stored.</li>",
+    `<li><b>${esc(f.hostingProvider || "Our hosting provider")}</b> hosts the server and the database where your information is stored.</li>`,
     f.voiceNotes ? "<li><b>Sarvam AI</b> turns voice notes into text. The audio itself is not kept by us; only the text is stored.</li>" : "",
     "<li><b>Razorpay</b>, only if the clinic asks for a deposit to confirm a booking. You pay on Razorpay's page; we never see your card, UPI or bank details, only whether the deposit was paid.</li>",
     f.offsiteBackups ? "<li><b>Off-site backup storage</b> keeps a nightly copy of the database, so it can be restored after a failure.</li>" : "",
@@ -82,8 +104,7 @@ export function privacyPage(f: PolicyFacts): string {
 
     <h2>How long we keep it</h2>
     <p>We keep your information while the clinic uses this service, so staff can see your history when you message again.
-      If you ask us to delete it, we do (see below). Nightly backups are kept for ${f.backupDays} days, so deleted information
-      also disappears from backups within ${f.backupDays} days.</p>
+      If you ask us to delete it, we do (see below). ${retention(f)}</p>
 
     <h2>Your choices</h2>
     <ul>
@@ -118,7 +139,7 @@ export function deletionPage(f: PolicyFacts): string {
     <h2>What we delete</h2>
     <p>Within 30 days of your request, we delete, for that clinic: your chat history, your appointments, reminders and follow-ups,
       review requests, deposit records, staff notes about your chat, and your name, number and language setting.
-      Backups are kept for ${f.backupDays} days, so the information is gone from backups ${f.backupDays} days after that.</p>
+      ${retention(f)}</p>
 
     <h2>What we cannot delete</h2>
     <ul>

@@ -33,11 +33,15 @@ const MEDIA_LABEL: Record<string, string> = {
   audio: "voice note", image: "photo", video: "video", document: "document", location: "location", contacts: "contact",
 };
 
-const chains = new Map<string, Promise<void>>();
+const queues = new WeakMap<Db, Map<string, Promise<void>>>();
 /** Handle messages from one chat one at a time, in order. */
-function serial(key: string, job: () => Promise<void>): Promise<void> {
+function serial(db: Db, key: string, job: () => Promise<void>): Promise<void> {
+  const chains = queues.get(db) ?? new Map<string, Promise<void>>();
+  queues.set(db, chains);
   const next = (chains.get(key) ?? Promise.resolve()).then(job, job);
-  chains.set(key, next.finally(() => { if (chains.get(key) === next) chains.delete(key); }));
+  chains.set(key, next);
+  const clear = () => { if (chains.get(key) === next) chains.delete(key); };
+  void next.then(clear, clear);
   return next;
 }
 
@@ -59,7 +63,7 @@ export async function handleEvent(ctx: AppCtx, ev: InboundEvent): Promise<void> 
   if (!markSeen(ctx.db, ev.id)) return; // duplicate delivery
   if (ev.kind === "failed") return handleFailed(ctx, clinic, ev);
   const waId = ev.kind === "echo" ? ev.to : ev.from;
-  await serial(`${clinic.id}:${waId}`, () =>
+  await serial(ctx.db, `${clinic.id}:${waId}`, () =>
     ev.kind === "echo" ? handleEcho(ctx, clinic, ev) : handleMessage(ctx, clinic, ev),
   );
 }

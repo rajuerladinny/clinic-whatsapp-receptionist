@@ -2,9 +2,9 @@
 // off-site copy when BACKUP_S3_URL is set). Safe to run while the server is running.
 import { backupConfigFrom, runBackup } from "../src/backup.js";
 import { config } from "../src/config.js";
-import { openDb } from "../src/db.js";
+import Database from "better-sqlite3";
 
-const db = openDb(config.databasePath);
+const db = new Database(config.databasePath, { readonly: true, fileMustExist: true });
 try {
   const r = await runBackup(db, backupConfigFrom(config));
   console.log(`Saved ${r.file} (${Math.round(r.bytes / 1024)} KB)`);

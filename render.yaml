@@ -20,7 +20,11 @@ services:
       - key: AI_MODEL
         value: claude-haiku-5-5
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
+      - key: HOSTING_PROVIDER
+        value: Render
+      - key: STANDBY_MODE
+        sync: false
       - key: WHATSAPP_VERIFY_TOKEN
         generateValue: true
       - key: ANTHROPIC_API_KEY

@@ -1,3 +1,5 @@
+import { verifyRestore } from "../src/verify-restore.js";
+import { deletePatientData } from "../src/db.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -82,6 +84,7 @@ describe("taking backups", () => {
     expect(() => restoreBackup(encFile, path.join(dir, "a.db"))).toThrow("encrypted");
     expect(() => restoreBackup(encFile, path.join(dir, "b.db"), "1e".repeat(32))).toThrow("wrong BACKUP_ENCRYPTION_KEY");
     expect(restoreBackup(encFile, path.join(dir, "c.db"), KEY)).toEqual({ clinics: 1, appointments: 1 });
+    expect(verifyRestore(db.name, encFile, KEY)).toMatchObject({ clinics: 1, appointments: 1 });
     db.close();
   });
 
@@ -203,5 +206,38 @@ describe("preflight", () => {
     expect(await last({ ok: true, at: "2026-12-20T21:30:00.000Z" })).toMatchObject({ level: "ok" });
     expect(await last({ ok: false, at: "2026-12-20T21:30:00.000Z" })).toMatchObject({ level: "fail" });
     expect(await last("none since start")).toMatchObject({ level: "ok" });
+  });
+});
+
+describe("isolated restore rehearsal", () => {
+  it("checks actual rows, detects changes with equal counts and detects deleted records", async () => {
+    const dir = tmp();
+    const db = liveDb(dir);
+    const source = db.name;
+    const cfg = { dir: path.join(dir, "backups"), keep: 3 };
+    const initial = await runBackup(db, cfg, new Date("2026-12-19T01:00:00Z"));
+    const before = fs.readdirSync(dir).sort();
+    expect(verifyRestore(source, initial.file)).toMatchObject({ clinics: 1, appointments: 1 });
+    expect(fs.readdirSync(dir).sort()).toEqual(before);
+    db.exec("UPDATE appointments SET status='confirmed'");
+    expect(() => verifyRestore(source, initial.file)).toThrow("differs");
+    deletePatientData(db, "smile-dental-demo", "919811111111");
+    expect(() => verifyRestore(source, initial.file)).toThrow("differs");
+    const latest = await runBackup(db, cfg, new Date("2026-12-19T02:00:00Z"));
+    expect(verifyRestore(source, latest.file).appointments).toBe(0);
+    expect(checkDatabase(source).appointments).toBe(0);
+    db.close();
+  });
+
+  it("refuses a restore path with a leftover SQLite journal", async () => {
+    const dir = tmp();
+    const db = liveDb(dir);
+    const backup = await runBackup(db, { dir, keep: 1 });
+    const to = path.join(dir, "unused.db");
+    fs.writeFileSync(to + "-wal", "existing");
+    expect(() => restoreBackup(backup.file, to)).toThrow("sidecar");
+    expect(fs.existsSync(to)).toBe(false);
+    expect(fs.readFileSync(to + "-wal", "utf8")).toBe("existing");
+    db.close();
   });
 });

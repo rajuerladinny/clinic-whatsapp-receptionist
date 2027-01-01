@@ -78,6 +78,22 @@ describe("booking with an advance deposit", () => {
     expect(s.gateway.created).toHaveLength(0);
   });
 
+  it("preserves the booking and one deposit link when the model fails after the booking tool", async () => {
+    const s = withDeposits([book()]);
+    const create = s.ai.messages.create;
+    s.ai.messages.create = async params => {
+      if (s.ai.requests.length) throw new Error("offline");
+      return create(params);
+    };
+    const ev = textEvent(s.clinic, P, "book");
+    await handleEvent(s.ctx, ev);
+    await handleEvent(s.ctx, ev);
+    expect(s.gateway.created).toHaveLength(1);
+    expect(paymentForAppointment(s.db, 1)?.status).toBe("awaiting");
+    expect(toPatient(s).filter(i => i.text.includes("https://rzp.io/"))).toHaveLength(1);
+    expect(s.sender.items.some(i => i.template?.params[1].includes("AI service error"))).toBe(true);
+  });
+
   it("keeps the booking without a deposit when the link cannot be made", async () => {
     const s = withDeposits([book(), { text: "Booked" }]);
     s.gateway.fail = true;
@@ -139,6 +155,27 @@ describe("Razorpay paid notices", () => {
     expect(toPatient(s).filter((m) => m.text.includes("Payment received"))).toHaveLength(1);
     await runScheduler(s.ctx, NOW + 40 * MIN);
     expect(getAppointment(s.db, 1)!.status).toBe("confirmed");
+  });
+
+  it("commits the receipt with the payment or requests redelivery for both", async () => {
+    const s = withDeposits([book(), { text: "held" }]);
+    await handleEvent(s.ctx, textEvent(s.clinic, P, "book"));
+    const base = await start(s);
+    const body = notice("plink_1");
+    s.db.exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON notifications
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    expect((await post(base, s.clinic.id, body, sign(body))).status).toBe(503);
+    expect(paymentForAppointment(s.db, 1)?.status).toBe("awaiting");
+    expect(getAppointment(s.db, 1)?.status).toBe("booked");
+    s.db.exec("DROP TRIGGER fail_receipt");
+    const { recordPaid } = await import("../src/deposits.js");
+    expect(recordPaid(s.ctx, s.clinic, "plink_1", "pay_123", NOW)).toHaveLength(1);
+    // Crash after commit but before sending the receipt, followed by a duplicate callback.
+    expect((await post(base, s.clinic.id, body, sign(body))).status).toBe(200);
+    await runScheduler(s.ctx);
+    await runScheduler(s.ctx);
+    expect(getAppointment(s.db, 1)?.status).toBe("confirmed");
+    expect(toPatient(s).filter(m => m.text.includes("Payment received"))).toHaveLength(1);
   });
 
   it("alerts staff when the advance arrives after the slot was released", async () => {

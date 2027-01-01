@@ -120,9 +120,18 @@ Message the clinic number and check each of these. Watch the dashboard and the R
 - [ ] Book a slot 3+ hours ahead and check the reminder arrives with Confirm and Reschedule. Tap Confirm.
 - [ ] The nightly summary arrives at `dailySummaryHour`.
 
-Anything WhatsApp fails to deliver shows in the Render log as "WhatsApp delivery failed", and
-in the patient's chat on the dashboard. The most common causes are a template that is not
-approved in the clinic's language, or a staff phone that is not a test recipient yet.
+### Recovery drill
+
+Use a disposable clinic and test phones. Assign a staff member to watch **Needs attention** throughout the shift. A WhatsApp outage can prevent both the patient notice and every staff alert from arriving.
+
+- [ ] Run `npm test -- tests/recovery.test.ts tests/server.test.ts tests/deposits.test.ts` locally. These tests use fictional requests and simulated providers. Check restart, duplicate delivery, interrupted work, storage failure and signed payment handling.
+- [ ] Have the clinic lead and fluent speakers review the emergency cues and wording in `src/urgent.ts`. Try local scripts, common spellings, voice notes, and ordinary requests. Record phrases that are missed or trigger a false alarm. Phrase matching is limited and depends on transcription quality.
+- [ ] With AI unavailable, send a fictional emergency in each enabled language, including while staff have taken over. Verify the 108 notice, the urgent dashboard entry and receipt by each assigned staff phone. Confirm takeover is preserved. Never call an emergency service as part of a test.
+- [ ] Simulate one rejected alert on a test account. Find the affected chat, staff number ending, attempt count and retry status. Contact the assigned staff member by another channel immediately. Temporary provider rejections get up to three attempts, a minute apart. Acceptance alone does not prove delivery. A later failure with a matching WhatsApp message ID also appears here.
+- [ ] Check WhatsApp before repeating an uncertain send. Replies waiting over five minutes require manual follow-up. For **Processing interrupted**, check the original chat, calendar and payment status before making changes. Use **Open chat** and **Mark issues done** after following up on all open issues for that patient. This stops pending staff retries for the chat.
+- [ ] If deposits are enabled, use a Razorpay test link. Repeat the same signed paid event and verify one confirmation and one receipt. Investigate repeated HTTP 503 responses for an unmatched payment link or a database write failure.
+
+Record the date, clinic lead, test language, elapsed time, expected and actual results, and any unresolved failures. Keep patient data out of drill notes. Obtain clinic approval before switching on live traffic.
 
 ## 6. Switch on the clinic
 

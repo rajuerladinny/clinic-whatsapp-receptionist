@@ -67,7 +67,7 @@ flowchart TB
 
 | Part | What it does |
 |---|---|
-| Webhook (`/webhook`) | Receives messages from Meta, checks Meta's signature, replies 200 straight away, then handles each message in order per chat. Duplicate deliveries are ignored. |
+| Webhook (`/webhook`) | Verifies the signature and commits the batch to SQLite before HTTP 200. A failed write returns 503. Chats run independently, with urgent texts taking priority and duplicate event IDs ignored per clinic. |
 | Receptionist brain | Claude Haiku 5.5 with the clinic's details in its instructions and tools to check free slots, book, list appointments, reschedule, cancel and hand over to staff. |
 | Booking rules | Free slots come from the clinic's hours, holidays, slot length and patients per slot, never from the AI's guess. Bookings run in a database transaction so two patients can't take the same slot. |
 | Scheduler | Every minute: evening-before and 2-hour reminders, and the nightly summary at the clinic's chosen hour. Temporary send failures retry on the next eligible minute, up to three attempts per reminder or summary recipient. Permanent or exhausted failures appear under Needs attention. |
@@ -80,7 +80,9 @@ The receptionist answers only from the clinic's details. For bookings it must ch
 
 ```mermaid
 flowchart TB
-    A["Patient: 'kal appointment milega?'"] --> B{"Is staff handling<br/>this chat?"}
+    A["Patient message"] --> U{"Emergency cue?"}
+    U -- Yes --> S["Fixed 108 reply and urgent staff alert"]
+    U -- No --> B{"Is staff handling<br/>this chat?"}
     B -- Yes --> Q["Bot stays quiet<br/>message saved for staff"]
     B -- No --> C["Claude reads the chat<br/>and the clinic's details"]
     C --> D{"What is needed?"}
@@ -88,7 +90,7 @@ flowchart TB
     D -- Booking --> F["check_available_slots<br/>offer up to 4 times"]
     F --> G["Patient picks a time<br/>and gives a name"]
     G --> H["book_appointment<br/>confirm day, date, time"]
-    D -- "Not in clinic details,<br/>wants a person, urgent" --> I["handover_to_staff<br/>'Doctor ki team aapko jaldi call karegi'"]
+    D -- "Not in clinic details,<br/>wants a person" --> I["handover_to_staff<br/>'Doctor ki team aapko jaldi call karegi'"]
 ```
 
 ### Flow 2: Reminders and confirmations
@@ -118,6 +120,8 @@ flowchart TB
     E --> G["Hand back to bot"]
 ```
 
+Incoming work resumes on startup. When a booking may already have changed, staff see the interrupted request in the chat and can check it before acting. The app saves patient replies, deposit notices and one alert per staff recipient before sending. It retries explicit temporary staff alert rejections up to three attempts per phone. Staff check ambiguous sends and failed patient replies manually. See the [recovery drill](docs/GO-LIVE.md#recovery-drill).
+
 ### Flow 4: Nightly summary for the doctor
 
 At 9 PM clinic time (configurable), each staff phone gets one `daily_summary` message: patients who messaged, new bookings, today's appointments, no-shows, chats that needed the team, tomorrow's count, and the dashboard link.
@@ -137,7 +141,7 @@ A clinic can ask for an advance to cut no-shows, paid into its **own Razorpay ac
 ### Key safeguards
 
 - **No medical advice.** The receptionist never diagnoses, names medicines or reads reports. It offers an appointment instead.
-- **Emergencies go to 108.** Chest pain, breathing trouble, heavy bleeding and similar messages get "call 108 or go to the nearest hospital", and staff are alerted as urgent.
+- **Emergencies go to 108.** Fixed cues in text and transcribed speech trigger a 108 notice and an urgent staff alert, even during takeover or at the reply limit. Phrase matching can miss emergencies or flag unrelated messages. Review each enabled language with the clinic before use.
 - **No guessing.** Anything not in the clinic's details goes to staff. Free slots always come from the booking rules, never from the AI.
 - **Patients only touch their own bookings.** Cancel, confirm and reschedule check that the appointment belongs to the WhatsApp number asking.
 - **Staff stay in control.** Staff can take over any chat; a reply from the WhatsApp Business app pauses the bot automatically.
@@ -148,7 +152,7 @@ A clinic can ask for an advance to cut no-shows, paid into its **own Razorpay ac
 - **Payments are verified.** A payment counts only when Razorpay's signed notice arrives (checked with the clinic's webhook secret); a link expires when the hold ends, so a released slot cannot be paid for by accident. Refunds are always the clinic's decision.
 - **Backups.** Every night a consistent copy of the database is taken while the app runs, checked, compressed and kept on the disk (last 7). With storage set up, it is also encrypted (AES-256-GCM) and uploaded, so patient data never leaves the server unencrypted. `/health` shows whether the last backup worked.
 - **Cost guard.** At most 30 AI replies and 10 voice notes per patient per hour (configurable). Reminders use free buttons when WhatsApp's 24-hour window is open.
-- **Safe failure.** If the AI or network fails, the patient gets a polite "the clinic team will call you" and staff are alerted.
+- **Safe failure.** On AI failure the app queues a callback message with emergency guidance and alerts staff. During a WhatsApp outage, staff must monitor **Needs attention** and call patients directly.
 
 For a file-by-file map of the code, see [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md).
 

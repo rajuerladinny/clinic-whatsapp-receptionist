@@ -6,8 +6,10 @@ import { DEMO_ID, demoRouter } from "./demo-router.js";
 import { deletionPage, privacyPage, policyFacts } from "./privacy.js";
 import { homePage } from "./site.js";
 import { lastBackupStatus } from "./backup.js";
-import { depositsOn, handlePaid } from "./deposits.js";
-import { type AppCtx, handleEvent } from "./handler.js";
+import { depositsOn, recordPaid } from "./deposits.js";
+import { acceptEvents } from "./inbox.js";
+import { sendQueued } from "./notifications.js";
+import { type AppCtx, processInbox } from "./handler.js";
 import { verifyRazorpaySignature } from "./razorpay.js";
 import { parseWebhook, verifySignature } from "./whatsapp.js";
 
@@ -67,16 +69,20 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
       ctx.log?.("WHATSAPP_APP_SECRET is not set; refusing webhook");
       return void res.sendStatus(401);
     }
-    let body: unknown;
+    let events;
     try {
-      body = JSON.parse(raw.toString("utf8"));
+      events = parseWebhook(JSON.parse(raw.toString("utf8")));
     } catch {
       return void res.sendStatus(400);
     }
-    res.sendStatus(200); // answer Meta quickly, then work
-    for (const ev of parseWebhook(body)) {
-      handleEvent(ctx, ev).catch((err) => ctx.log?.("Webhook handling failed", err));
+    try {
+      acceptEvents(ctx, events);
+    } catch (err) {
+      ctx.log?.("Could not persist webhook", err);
+      return void res.sendStatus(503);
     }
+    res.sendStatus(200);
+    void processInbox(ctx).catch(err => ctx.log?.("Inbox processing failed", err));
   });
 
   // Razorpay calls this when a payment link is paid. Each clinic has its own Razorpay account and
@@ -94,12 +100,22 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
     } catch {
       return void res.sendStatus(400);
     }
-    res.sendStatus(200);
-    if (body?.event !== "payment_link.paid") return; // other events are not needed
+    if (body?.event !== "payment_link.paid") return void res.sendStatus(200);
     const linkId = String(body?.payload?.payment_link?.entity?.id ?? "");
     const paymentId = String(body?.payload?.payment?.entity?.id ?? "");
-    if (!linkId) return;
-    handlePaid(ctx, clinic, linkId, paymentId, ctx.now?.() ?? Date.now()).catch((err) => ctx.log?.("Razorpay webhook failed", err));
+    if (!linkId) return void res.sendStatus(400);
+    const now = ctx.now?.() ?? Date.now();
+    let ids;
+    try {
+      ids = recordPaid(ctx, clinic, linkId, paymentId, now);
+    } catch (err) {
+      ctx.log?.("Could not persist payment", err);
+      return void res.sendStatus(503);
+    }
+    // A paid event can race the creation of the local link. Request redelivery.
+    if (!ids) return void res.sendStatus(503);
+    res.sendStatus(200);
+    void sendQueued(ctx, ids, now).catch(err => ctx.log?.("Payment notification failed", err));
   });
 
   app.use("/dashboard", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, dashboardRouter(ctx));

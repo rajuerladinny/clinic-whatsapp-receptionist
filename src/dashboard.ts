@@ -1,3 +1,4 @@
+import { alertProblems } from "./notifications.js";
 import express, { type Request, type Response, type NextFunction } from "express";
 import {
   LoginLimiter, type Role, SESSION_MS, type StaffUser, addStaff, checkLogin, clinicUsesLogins, endSession, getStaff,
@@ -464,8 +465,11 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       <div>${esc(r.date)} · Staff number ending ${esc(r.phone.slice(-4))}. Check WhatsApp settings and share the summary manually.</div>
       </div></div>`).join("");
     const attention = open.length + conflicts.length + problems.length;
-    const handovers = open.slice(0, 20).map((h) => `<div class="hand">
+    const alerts = alertProblems(ctx.db, clinic.id);
+    const handovers = open.map((h) => `<div class="hand">
       <div class="grow"><div>${kindPill(h.kind)}</div><div style="margin-top:6px">${esc(h.reason)}</div>
+        ${alerts.filter(a => a.handover_id === h.id).map(a => `<div><b>Staff alert failed</b> · Number ending ${esc(a.staff.slice(-4))}
+          · Attempts ${a.attempts} · ${a.state === "pending" ? "Retry scheduled" : "Check WhatsApp"}. Contact staff directly. Mark issues done in chat after follow-up.</div>`).join("")}
         <div class="meta">${esc(showPhone(h.wa_id))} · ${esc(fmtTime(clinic, h.created_at))}</div></div>
       <a class="btn sm primary" href="${nav.link(`/chat/${h.wa_id}`)}">Open chat</a></div>`).join("");
 

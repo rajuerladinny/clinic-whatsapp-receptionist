@@ -15,12 +15,12 @@ if (!clinicId || waId.length < 10) {
 const db = openDb(config.databasePath);
 const patient = getPatient(db, clinicId, waId);
 const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE clinic_id = ? AND wa_id = ?`).get(clinicId, waId) as { n: number }).n;
-const found = { messages: count("messages"), appointments: count("appointments") };
-if (!patient && !found.messages && !found.appointments) {
+const found = { queued: count("inbox") + count("notifications"), messages: count("messages"), appointments: count("appointments") };
+if (!patient && !found.queued && !found.messages && !found.appointments) {
   console.log(`Nothing stored for +${waId} at ${clinicId}.`);
   process.exit(0);
 }
-console.log(`${patient?.name ?? "Unnamed patient"} (+${waId}) at ${clinicId}: ${found.messages} messages, ${found.appointments} appointments.`);
+console.log(`${patient?.name ?? "Unnamed patient"} (+${waId}) at ${clinicId}: ${found.messages} messages, ${found.appointments} appointments, ${found.queued} recovery records.`);
 if (!yes) {
   console.log("Nothing deleted yet. Run again with --yes to delete it all.");
   process.exit(0);

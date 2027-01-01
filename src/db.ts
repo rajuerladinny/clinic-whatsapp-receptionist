@@ -125,6 +125,35 @@ CREATE TABLE IF NOT EXISTS handovers (
   status TEXT NOT NULL DEFAULT 'open',
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS inbox (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  wa_id TEXT,
+  payload TEXT,
+  priority INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'pending',
+  received_at INTEGER NOT NULL,
+  UNIQUE(clinic_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS inbox_pending ON inbox(clinic_id, wa_id, priority DESC, id) WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS inbox_processing ON inbox(clinic_id, wa_id) WHERE state = 'processing';
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  clinic_id TEXT NOT NULL,
+  wa_id TEXT NOT NULL,
+  handover_id INTEGER,
+  staff TEXT,
+  body TEXT,
+  state TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  due_at INTEGER NOT NULL,
+  provider_id TEXT,
+  UNIQUE(handover_id, staff)
+);
+CREATE INDEX IF NOT EXISTS notifications_due ON notifications(state, due_at);
+CREATE INDEX IF NOT EXISTS notifications_receipt ON notifications(clinic_id, provider_id);
+-- Legacy duplicate markers from before the durable inbox.
 CREATE TABLE IF NOT EXISTS seen_messages (
   wa_message_id TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
@@ -233,6 +262,7 @@ export function openDb(file: string): Db {
   if (file !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
   const db = new Database(file);
   db.pragma("journal_mode = WAL");
+  db.pragma("synchronous = FULL"); // Sync the WAL before acknowledging a webhook.
   db.pragma("busy_timeout = 5000");
   // Columns added after the first release; CREATE TABLE IF NOT EXISTS leaves old tables as they were.
   const cols = (db.prepare("PRAGMA table_info(appointments)").all() as { name: string }[]).map((c) => c.name);
@@ -362,14 +392,6 @@ export function recentChats(db: Db, clinicId: string, limit = 30): ChatSummary[]
        ORDER BY m.id DESC LIMIT ?`,
     )
     .all(clinicId, limit) as ChatSummary[];
-}
-
-/** Returns true the first time a WhatsApp message id is seen (Meta can deliver twice). */
-export function markSeen(db: Db, waMessageId: string): boolean {
-  const r = db.prepare("INSERT OR IGNORE INTO seen_messages (wa_message_id, created_at) VALUES (?, ?)").run(
-    waMessageId, Date.now(),
-  );
-  return r.changes === 1;
 }
 
 // ---------- appointments ----------
@@ -698,14 +720,17 @@ export function addHandover(db: Db, clinicId: string, waId: string, kind: string
 
 export function openHandovers(db: Db, clinicId: string): Handover[] {
   return db
-    .prepare("SELECT * FROM handovers WHERE clinic_id = ? AND status = 'open' ORDER BY id DESC")
+    .prepare("SELECT * FROM handovers WHERE clinic_id = ? AND status = 'open' ORDER BY (kind = 'urgent') DESC, id DESC")
     .all(clinicId) as Handover[];
 }
 
 export function resolveHandovers(db: Db, clinicId: string, waId: string): void {
-  db.prepare("UPDATE handovers SET status = 'resolved' WHERE clinic_id = ? AND wa_id = ? AND status = 'open'").run(
-    clinicId, waId,
-  );
+  db.transaction(() => {
+    db.prepare("UPDATE handovers SET status = 'resolved' WHERE clinic_id = ? AND wa_id = ? AND status = 'open'")
+      .run(clinicId, waId);
+    db.prepare("UPDATE notifications SET state = 'cancelled' WHERE clinic_id = ? AND wa_id = ? AND staff IS NOT NULL AND state = 'pending'")
+      .run(clinicId, waId);
+  })();
 }
 
 // ---------- daily summary ----------
@@ -768,7 +793,7 @@ export function summaryProblems(db: Db, clinicId: string, since: string) {
 }
 
 /** Counts of rows removed by deletePatientData, by table. */
-export type DeletedCounts = Record<"patients" | "messages" | "appointments" | "handovers" | "review_requests" | "follow_ups" | "payments" | "activity", number>;
+export type DeletedCounts = Record<"inbox" | "notifications" | "patients" | "messages" | "appointments" | "handovers" | "review_requests" | "follow_ups" | "payments" | "activity", number>;
 
 /**
  * Remove everything stored about one patient at one clinic: the patient record, the chat,
@@ -779,6 +804,8 @@ export type DeletedCounts = Record<"patients" | "messages" | "appointments" | "h
 export function deletePatientData(db: Db, clinicId: string, waId: string): DeletedCounts {
   const run = (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args).changes;
   return db.transaction(() => ({
+    inbox: run("UPDATE inbox SET state = 'done', payload = NULL, wa_id = NULL WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
+    notifications: run("DELETE FROM notifications WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
     review_requests: run("DELETE FROM review_requests WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
     follow_ups: run("DELETE FROM follow_ups WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
     payments: run("DELETE FROM payments WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),

@@ -3,12 +3,14 @@ import { type Lang, languageFor, messages, templateLanguage } from "./i18n.js";
 import type { ClinicProfile } from "./clinic.js";
 import {
   type Appointment, activeAppointmentsBetween, addMessage, allClinics, appointmentsOn, attendedWithoutReview,
-  claimSummary, dayStats, getPatient, hasOpenHandover, lastReviewSentAt, markReminderSent, recordReview, setReviewStatus,
+  dueSummaryRecipients, recordSummaryResult, dayStats, getPatient, hasOpenHandover, lastReviewSentAt, recordReview, setReviewStatus,
+  type ReminderKind, getAppointment, matchesCalendar, recordReminderResult,
 } from "./db.js";
 import { awaitingDeposit, releaseUnpaidHolds } from "./deposits.js";
 import { runFollowUps } from "./followups.js";
 import { type AppCtx, dashboardLink } from "./handler.js";
 import { addDays, dayLabel, friendly, localParts, localToUtc } from "./time.js";
+import { WhatsAppSendError } from "./whatsapp.js";
 
 const HOUR = 60 * 60 * 1000;
 // WhatsApp lets businesses send free-form messages for 24 hours after the patient's last message.
@@ -20,8 +22,29 @@ const MIN_LEAD_FOR_REMINDER_MS = 3 * HOUR;
 export const REVIEW_MAX_AGE_MS = 72 * HOUR;
 const DAY = 24 * HOUR;
 
+// A bad request, invalid credentials or missing template needs intervention. Treat
+// transport errors, timeouts, rate limits and provider outages as transient.
+function failureState(error: unknown, failures: number, now: number, deadline: number) {
+  const permanent = error instanceof WhatsAppSendError && error.status >= 400 &&
+    error.status < 500 && ![408, 425, 429].includes(error.status);
+  return permanent || failures + 1 >= 3 || now + 60_000 >= deadline ? "failed" : "retrying";
+}
+
+// One scheduler per database. Share the guard with manual runs while network calls are pending.
+const running = new WeakSet<AppCtx["db"]>();
+
 /** Runs every minute: sends due reminders, review requests, follow-ups and the nightly summary. Safe to run repeatedly. */
 export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now()): Promise<void> {
+  if (running.has(ctx.db)) return;
+  running.add(ctx.db);
+  try {
+    await runTick(ctx, now);
+  } finally {
+    running.delete(ctx.db);
+  }
+}
+
+async function runTick(ctx: AppCtx, now: number) {
   const clinics = new Map(allClinics(ctx.db).map((c) => [c.id, c]));
   await releaseUnpaidHolds(ctx, clinics, now);
 
@@ -30,15 +53,24 @@ export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now())
     if (!clinic) continue;
     if (awaitingDeposit(ctx.db, appt.id)) continue; // not booked for sure until the advance is paid
     const local = localParts(now, clinic.timezone);
-    const bookedLate = appt.created_at > appt.start_at - MIN_LEAD_FOR_REMINDER_MS;
-
-    if (!appt.evening_reminder_sent && appt.date === addDays(local.date, 1) && local.hour >= clinic.eveningReminderHour) {
-      if (!bookedLate) await sendReminder(ctx, clinic, appt, "evening", now);
-      markReminderSent(ctx.db, appt.id, "evening");
+    if (appt.start_at <= now) continue;
+    const tomorrow = addDays(local.date, 1);
+    const late = (appt.moved_at ?? appt.created_at) > appt.start_at - MIN_LEAD_FOR_REMINDER_MS;
+    if (late || !matchesCalendar(appt, clinic)) {
+      for (const kind of ["evening", "short"] as const) {
+        if (appt[`${kind}_reminder_state`] === "pending") recordReminderResult(ctx.db, appt, kind, "skipped");
+      }
+      continue;
     }
-    if (!appt.short_reminder_sent && appt.start_at - now <= 2 * HOUR) {
-      if (!bookedLate) await sendReminder(ctx, clinic, appt, "short", now);
-      markReminderSent(ctx.db, appt.id, "short");
+    if (appt.date === tomorrow && local.hour >= clinic.eveningReminderHour) {
+      await sendReminder(ctx, clinic, appt, "evening", now);
+    } else if (appt.date === local.date) {
+      // Never send yesterday's reminder late. Escalate if the retry window closed during downtime.
+      if (appt.evening_reminder_state === "retrying") recordReminderResult(ctx.db, appt, "evening", "failed", false);
+      if (appt.evening_reminder_state === "pending") recordReminderResult(ctx.db, appt, "evening", "skipped");
+    }
+    if (appt.start_at - now <= 2 * HOUR) {
+      await sendReminder(ctx, clinic, appt, "short", now);
     }
   }
 
@@ -51,13 +83,21 @@ export async function runScheduler(ctx: AppCtx, now = ctx.now?.() ?? Date.now())
 
   for (const clinic of clinics.values()) {
     const local = localParts(now, clinic.timezone);
-    if (local.hour >= clinic.dailySummaryHour && claimSummary(ctx.db, clinic.id, local.date)) {
-      await sendDailySummary(ctx, clinic, local.date);
+    if (local.hour >= clinic.dailySummaryHour) {
+      await sendDailySummary(ctx, clinic, local.date, now);
     }
   }
 }
 
-async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointment, which: "evening" | "short", now: number) {
+async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointment, which: ReminderKind, now: number) {
+  // A previous send in this tick may have awaited the network while this visit changed.
+  const current = getAppointment(ctx.db, appt.id);
+  if (!current || current.clinic_id !== clinic.id || current.wa_id !== appt.wa_id ||
+      current.schedule_version !== appt.schedule_version ||
+      (current.status !== "booked" && current.status !== "confirmed")) return;
+  const state = current[`${which}_reminder_state`];
+  if (state !== "pending" && state !== "retrying") return;
+  const ref = appt.schedule_version ? `${appt.id}:${appt.schedule_version}` : String(appt.id);
   const when = friendly(appt.date, appt.time);
   // With several doctors, say whose appointment it is (inside the clinic value, so the approved template still fits).
   const doctor = doctorLabel(clinic, appt.doctor_id);
@@ -70,20 +110,26 @@ async function sendReminder(ctx: AppCtx, clinic: ClinicProfile, appt: Appointmen
     if (patient && now - patient.last_inbound_at < SERVICE_WINDOW_MS) {
       // Chat window is open: free-form buttons, no template charge.
       await ctx.sender.sendButtons(clinic, appt.wa_id, text, [
-        { id: `CONFIRM:${appt.id}`, title: m.button("confirm") },
-        { id: `RESCHEDULE:${appt.id}`, title: m.button("reschedule") },
+        { id: `CONFIRM:${ref}`, title: m.button("confirm") },
+        { id: `RESCHEDULE:${ref}`, title: m.button("reschedule") },
       ]);
     } else {
       await ctx.sender.sendTemplate(
         clinic, appt.wa_id, clinic.templates.reminder,
         [appt.patient_name, where, when],
-        [`CONFIRM:${appt.id}`, `RESCHEDULE:${appt.id}`], templateLanguage(clinic.templates, lang),
+        [`CONFIRM:${ref}`, `RESCHEDULE:${ref}`], templateLanguage(clinic.templates, lang),
       );
     }
-    addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
   } catch (err) {
+    const deadline = which === "short" ? appt.start_at : localToUtc(appt.date, "00:00", clinic.timezone);
+    const result = failureState(err, current[`${which}_reminder_failures`], now, deadline);
+    recordReminderResult(ctx.db, appt, which, result);
     ctx.log?.(`Reminder failed for appointment ${appt.id}`, err);
+    return;
   }
+  // Provider acceptance is distinct from delivery. A later chat-log error must not cause a resend.
+  recordReminderResult(ctx.db, appt, which, "accepted");
+  addMessage(ctx.db, clinic.id, appt.wa_id, "bot", text, now);
 }
 
 /** Message text for a review request (also saved in the chat, so staff can see it). */
@@ -131,7 +177,9 @@ async function maybeAskForReview(ctx: AppCtx, clinic: ClinicProfile, appt: Appoi
   }
 }
 
-export async function sendDailySummary(ctx: AppCtx, clinic: ClinicProfile, date: string) {
+export async function sendDailySummary(ctx: AppCtx, clinic: ClinicProfile, date: string, now = ctx.now?.() ?? Date.now()) {
+  const due = dueSummaryRecipients(ctx.db, clinic, date);
+  if (!due.length) return;
   const start = localToUtc(date, "00:00", clinic.timezone);
   const end = localToUtc(addDays(date, 1), "00:00", clinic.timezone);
   const s = dayStats(ctx.db, clinic.id, date, start, end);
@@ -146,26 +194,24 @@ export async function sendDailySummary(ctx: AppCtx, clinic: ClinicProfile, date:
     String(tomorrow),
     dashboardLink(ctx.db, clinic),
   ];
-  for (const staff of clinic.staffPhones) {
+  for (const { phone, failures } of due) {
     try {
-      await ctx.sender.sendTemplate(clinic, staff, clinic.templates.dailySummary, params);
+      await ctx.sender.sendTemplate(clinic, phone, clinic.templates.dailySummary, params);
     } catch (err) {
-      ctx.log?.(`Daily summary failed to ${staff}`, err);
+      recordSummaryResult(ctx.db, clinic.id, date, phone, failureState(err, failures, now, end));
+      ctx.log?.(`Daily summary failed for ${clinic.id}`, err);
+      continue;
     }
+    recordSummaryResult(ctx.db, clinic.id, date, phone, "accepted");
   }
 }
 
 export function startScheduler(ctx: AppCtx): NodeJS.Timeout {
-  let running = false;
   const tick = async () => {
-    if (running) return;
-    running = true;
     try {
       await runScheduler(ctx);
     } catch (err) {
       ctx.log?.("Scheduler error", err);
-    } finally {
-      running = false;
     }
   };
   void tick();

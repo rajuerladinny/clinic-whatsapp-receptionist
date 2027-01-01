@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ClinicProfile } from "./clinic.js";
-import { availableSlots, bookAppointment, cancelForPatient } from "./booking.js";
+import { availableSlots, bookAppointment, cancelForPatient, rescheduleAppointment } from "./booking.js";
 import { recordAiUsage } from "./costs.js";
 import { config } from "./config.js";
 import { type Appointment, type Db, type MessageRow, setPatientLanguage, upcomingForPatient } from "./db.js";
@@ -65,9 +65,25 @@ const BASE_TOOLS: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: {}, required: [], additionalProperties: false },
   },
   {
+    name: "reschedule_appointment",
+    description:
+      "Move an existing visit after checking slots and getting the patient's agreement. Use its id from the reminder or list_my_appointments. A failed move leaves the original visit in place.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        appointment_id: { type: "integer" },
+        date: { type: "string", description: "New date in YYYY-MM-DD" },
+        time: { type: "string", description: "New time in HH:MM from check_available_slots" },
+      },
+      required: ["appointment_id", "date", "time"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "cancel_appointment",
     description:
-      "Cancel one of this patient's appointments by id. To reschedule: check slots, book the new time, then cancel the old one.",
+      "Cancel one of this patient's appointments by id. Only for an explicit cancellation. Use reschedule_appointment for changes.",
     strict: true,
     input_schema: {
       type: "object",
@@ -120,7 +136,7 @@ export function toolsFor(clinic: ClinicProfile): Anthropic.Tool[] {
     description: "Which doctor's calendar: the id from the clinic details' doctors list",
   };
   return BASE_TOOLS.map((t) => {
-    if (t.name !== "check_available_slots" && t.name !== "book_appointment") return t;
+    if (!["check_available_slots", "book_appointment", "reschedule_appointment"].includes(t.name)) return t;
     const schema = t.input_schema as { properties: Record<string, unknown>; required: string[] };
     return {
       ...t,
@@ -175,6 +191,7 @@ How to write:
 What you do:
 - Answer questions about timings, fees, address, services and the doctor, using ONLY the clinic details below.
 - Book, reschedule and cancel appointments with the tools. Always check free slots with the tool before offering times, offer at most 4 times, and ask for the patient's name before booking. After booking, confirm name, day, date and time.
+- For a change of date, time or doctor, use reschedule_appointment only. Never book and cancel separately. Keep the original visit on failure, offer alternatives or hand over to staff for pending deposits. On success, confirm the new details. Any paid deposit stays with the visit.
 - Interpret "kal", "parson", "Monday", "next week" using today's date given below.
 ${multi ? `- This clinic has more than one doctor, each with their own calendar and hours (see "doctors"). Find out which doctor the patient wants before checking slots. If they don't mind, suggest one by speciality or offer the doctor with the earliest free time. Never book a doctor the patient did not agree to. Name the doctor when you offer times and when you confirm. When rescheduling, keep the same doctor unless the patient asks to change.
 ` : ""}
@@ -309,6 +326,18 @@ export function executeTool(name: string, input: Record<string, unknown>, ctx: T
         appointment_id: a.id, patient_name: a.patient_name, ...(multiDoctor(clinic) ? { doctor: doctorLabel(clinic, a.doctor_id), doctor_id: a.doctor_id || clinic.doctors[0].id } : {}),
         when: friendly(a.date, a.time), date: a.date, time: a.time, status: a.status,
       }));
+    case "reschedule_appointment": {
+      const r = rescheduleAppointment(db, clinic, waId, Number(input.appointment_id), {
+        date: String(input.date ?? ""), time: String(input.time ?? ""),
+        doctorId: input.doctor_id === undefined ? undefined : String(input.doctor_id),
+      }, now);
+      if (!r.ok) return { rescheduled: false, error: r.error };
+      const a = r.appointment;
+      return {
+        rescheduled: true, appointment_id: a.id, patient_name: a.patient_name, status: a.status,
+        doctor: doctorLabel(clinic, a.doctor_id), date: a.date, time: a.time, when: friendly(a.date, a.time),
+      };
+    }
     case "cancel_appointment": {
       const id = Number(input.appointment_id);
       const note = depositNoteForCancel(db, clinic, id, now);

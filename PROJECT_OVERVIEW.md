@@ -57,7 +57,7 @@ clinic-whatsapp-receptionist/
 | `src/preflight.ts` | Go-live checks: settings, Meta phone number, webhook subscription, templates, server, Claude key |
 | `src/handler.ts` | One incoming message: buttons, media, pause rules, Claude, hand-overs |
 | `src/ai.ts` | System prompt, tool definitions, tool loop, history mapping |
-| `src/booking.ts` | Free slots, booking in a transaction, cancelling |
+| `src/booking.ts` | Free slots, transactional bookings and rescheduling, cancellations |
 | `src/doctors.ts` | One calendar per doctor: each doctor's hours, visit length and leave days (a one-doctor clinic is one calendar built from the clinic's settings) |
 | `src/scheduler.ts` | Reminders, Google review requests and nightly summary; calls the follow-ups |
 | `src/followups.ts` | Follow-up reminders: choosing the rule, planning when a visit is marked Came, sending on the due day |
@@ -84,7 +84,8 @@ clinic-whatsapp-receptionist/
 | `appointments` | Date, time, doctor, status, reminder flags |
 | `handovers` | Chats that need staff, open or resolved |
 | `seen_messages` | WhatsApp message ids already handled |
-| `summaries_sent` | Which nightly summaries went out |
+| `summary_recipients` | Nightly summary attempts and provider acceptance for each staff number |
+| `summaries_sent` | Older clinic-wide claims kept to avoid duplicate summaries after upgrading |
 | `payments` | Advance deposits: appointment, amount, hold end, Razorpay link, status (new, awaiting, paid, expired, cancelled, waived, failed, refund_due) |
 | `follow_ups` | One planned follow-up per attended visit: rule, due date, status (pending, sent, accepted, declined, skipped, cancelled, failed) |
 | `review_requests` | One row per attended appointment: review request sent, skipped (asked recently) or failed |

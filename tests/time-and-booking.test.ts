@@ -51,3 +51,45 @@ describe("slots and booking", () => {
     expect(cancelForPatient(db, clinic.id, "919811111111", r.appointment.id).ok).toBe(true);
   });
 });
+
+describe("calendar validation", () => {
+  it.each(["2027-02-29", "2027-04-31", "2027-13-01", "2027-02-00"])("rejects %s before offering or booking", (date) => {
+    const { db, clinic } = setup();
+    const now = localToUtc(date.startsWith("2027-04") ? "2027-04-27" : "2027-02-24", "09:00", clinic.timezone);
+    expect(availableSlots(db, clinic, date, now)).toMatchObject({ open: false, reason: expect.stringContaining("Invalid date") });
+    expect(bookAppointment(db, clinic, "919811111111", { patientName: "Amit", date, time: "10:00", reason: "" }, now))
+      .toMatchObject({ ok: false, error: expect.stringContaining("Invalid date") });
+  });
+
+  it("accepts a valid leap day", () => {
+    const { db, clinic } = setup();
+    const now = localToUtc("2028-02-24", "09:00", clinic.timezone);
+    expect(bookAppointment(db, clinic, "919811111111",
+      { patientName: "Amit", date: "2028-02-29", time: "10:00", reason: "" }, now).ok).toBe(true);
+  });
+
+  it("counts legacy invalid dates against the real slot without modifying the old record", () => {
+    const { db, clinic } = setup();
+    const now = localToUtc("2027-02-24", "09:00", clinic.timezone);
+    const visit = { patientName: "Amit", date: "2027-03-01", time: "10:00", reason: "" };
+    expect(bookAppointment(db, clinic, "919811111111", visit, now).ok).toBe(true);
+    db.prepare("UPDATE appointments SET date = '2027-02-29'").run();
+    const free = availableSlots(db, clinic, visit.date, now);
+    expect(free.open && free.slots).not.toContain(visit.time);
+    expect(bookAppointment(db, clinic, "919822222222", visit, now).ok).toBe(false);
+    expect(db.prepare("SELECT date FROM appointments").all()).toEqual([{ date: "2027-02-29" }]);
+  });
+});
+
+it("reserves both inconsistent times and counts each normal visit only once", () => {
+  const { db, clinic } = setup([], { patientsPerSlot: 2 });
+  const visit = { patientName: "Amit", date: "2026-12-17", time: "10:00", reason: "" };
+  expect(bookAppointment(db, clinic, "919811111111", visit, NOW).ok).toBe(true);
+  db.exec("UPDATE appointments SET time = '11:00'");
+  for (const time of ["10:00", "11:00"]) {
+    expect(bookAppointment(db, clinic, "919822222222", { ...visit, patientName: "Neha " + time, time }, NOW).ok).toBe(true);
+    expect(bookAppointment(db, clinic, "919833333333", { ...visit, time }, NOW).ok).toBe(false);
+  }
+  expect(bookAppointment(db, clinic, "919822222222", { ...visit, time: "12:00" }, NOW).ok).toBe(true);
+  expect(bookAppointment(db, clinic, "919833333333", { ...visit, time: "12:00" }, NOW).ok).toBe(true);
+});

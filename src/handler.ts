@@ -5,7 +5,7 @@ import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
   type Db, addHandover, addMessage, clinicByPhoneNumberId, countBotRepliesSince, countPatientMessagesLike, getAppointment,
-  getFollowUp, getOrCreatePatient, getPatient, markSeen, recentMessages, setAppointmentStatus, setFollowUpStatus,
+  getFollowUp, getOrCreatePatient, getPatient, markSeen, matchesCalendar, recentMessages, setAppointmentStatus, setFollowUpStatus,
   setPatientLanguage, setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
@@ -71,7 +71,9 @@ export async function handleEvent(ctx: AppCtx, ev: InboundEvent): Promise<void> 
 function handleFailed(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEvent, { kind: "failed" }>) {
   ctx.log?.(`WhatsApp delivery failed for ${clinic.id} to +${ev.to}: (${ev.code}) ${ev.title}`);
   if (!ev.to || clinic.staffPhones.includes(ev.to) || !getPatient(ctx.db, clinic.id, ev.to)) return;
-  addMessage(ctx.db, clinic.id, ev.to, "system", `WhatsApp could not deliver the last message (${ev.code}: ${ev.title}). Please call the patient.`, ctx.now?.() ?? Date.now());
+  const reason = `WhatsApp could not deliver a message (${ev.code}: ${ev.title}). Please call the patient.`;
+  addMessage(ctx.db, clinic.id, ev.to, "system", reason, ctx.now?.() ?? Date.now());
+  addHandover(ctx.db, clinic.id, ev.to, "unanswered", reason);
 }
 
 /** Staff replied from the WhatsApp Business app: record it and let staff carry on. */
@@ -96,7 +98,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   }
   const lang = (): Lang => languageFor(clinic.languages, patient.language);
 
-  // Buttons from reminders ("CONFIRM:<id>", "RESCHEDULE:<id>", appointment ids) and from
+  // Buttons from reminders ("CONFIRM:<id>[:version]", "RESCHEDULE:<id>[:version]") and from
   // follow-up reminders ("FOLLOWUP_BOOK:<id>", "FOLLOWUP_NO:<id>", follow-up ids).
   let text = (ev.text ?? "").trim();
   if (ev.buttonPayload?.startsWith("FOLLOWUP_")) {
@@ -116,10 +118,18 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
       }
     }
   } else if (ev.buttonPayload) {
-    const [action, idStr] = ev.buttonPayload.split(":");
+    const [action, idStr, version = "0"] = ev.buttonPayload.split(":");
     const appt = getAppointment(db, Number(idStr));
     const mine = appt && appt.clinic_id === clinic.id && appt.wa_id === waId;
-    if (action === "CONFIRM" && mine && (appt.status === "booked" || appt.status === "confirmed")) {
+    // A reminder for the old time cannot confirm or move the new one.
+    if (mine && (action === "CONFIRM" || action === "RESCHEDULE") && (
+      String(appt.schedule_version) !== version || appt.start_at <= now || !matchesCalendar(appt, clinic) ||
+      (appt.status !== "booked" && appt.status !== "confirmed")
+    )) {
+      addMessage(db, clinic.id, waId, "system", `Ignored an outdated reminder button for visit #${appt.id}.`, now);
+      return;
+    }
+    if (action === "CONFIRM" && mine) {
       setAppointmentStatus(db, appt.id, "confirmed");
       addMessage(db, clinic.id, waId, "patient", `[Confirmed appointment #${appt.id}]`, now);
       await reply(ctx, clinic, waId, messages(lang()).confirmed(friendly(appt.date, appt.time)));
@@ -179,8 +189,8 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   }
 
   if (result.reply) await reply(ctx, clinic, waId, result.reply);
-  // Cancellations first: when rescheduling, a deposit paid for the old time moves to the new one,
-  // and then no new payment link is needed.
+  // An in-place move keeps its deposit. For separate cancellations and new bookings,
+  // process cancellations before creating links so a paid deposit can be reused.
   for (const id of result.cancelled) await afterCancel(ctx, clinic, id, now);
   await sendDepositLinks(ctx, clinic, result.booked, now);
   for (const h of result.handovers) {

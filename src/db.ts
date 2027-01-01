@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { localParts } from "./time.js";
 import { ClinicProfile } from "./clinic.js";
 
 export type Db = Database.Database;
@@ -29,6 +30,8 @@ export interface MessageRow {
   created_at: number;
 }
 
+export type SendState = "pending" | "legacy" | SendResult;
+
 export interface Appointment {
   id: number;
   clinic_id: string;
@@ -43,6 +46,12 @@ export interface Appointment {
   status: AppointmentStatus;
   evening_reminder_sent: number;
   short_reminder_sent: number;
+  schedule_version: number;
+  moved_at: number | null;
+  evening_reminder_state: SendState;
+  short_reminder_state: SendState;
+  evening_reminder_failures: number;
+  short_reminder_failures: number;
   created_at: number;
 }
 
@@ -96,10 +105,17 @@ CREATE TABLE IF NOT EXISTS appointments (
   status TEXT NOT NULL DEFAULT 'booked',
   evening_reminder_sent INTEGER NOT NULL DEFAULT 0,
   short_reminder_sent INTEGER NOT NULL DEFAULT 0,
+  schedule_version INTEGER NOT NULL DEFAULT 0,
+  moved_at INTEGER,
+  evening_reminder_state TEXT NOT NULL DEFAULT 'pending',
+  short_reminder_state TEXT NOT NULL DEFAULT 'pending',
+  evening_reminder_failures INTEGER NOT NULL DEFAULT 0,
+  short_reminder_failures INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   doctor_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS appointments_day ON appointments (clinic_id, date, time);
+CREATE INDEX IF NOT EXISTS appointments_start ON appointments (clinic_id, start_at);
 CREATE TABLE IF NOT EXISTS handovers (
   id INTEGER PRIMARY KEY,
   clinic_id TEXT NOT NULL,
@@ -198,6 +214,14 @@ CREATE TABLE IF NOT EXISTS usage (
   amount REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS usage_clinic ON usage (clinic_id, at);
+CREATE TABLE IF NOT EXISTS summary_recipients (
+  clinic_id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  failures INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (clinic_id, date, phone)
+);
 CREATE TABLE IF NOT EXISTS summaries_sent (
   clinic_id TEXT NOT NULL,
   date TEXT NOT NULL,
@@ -213,6 +237,19 @@ export function openDb(file: string): Db {
   // Columns added after the first release; CREATE TABLE IF NOT EXISTS leaves old tables as they were.
   const cols = (db.prepare("PRAGMA table_info(appointments)").all() as { name: string }[]).map((c) => c.name);
   if (cols.length && !cols.includes("doctor_id")) db.exec("ALTER TABLE appointments ADD COLUMN doctor_id TEXT NOT NULL DEFAULT ''");
+  for (const column of ["schedule_version", "evening_reminder_failures", "short_reminder_failures"]) {
+    if (cols.length && !cols.includes(column)) db.exec(`ALTER TABLE appointments ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (cols.length && !cols.includes("moved_at")) db.exec("ALTER TABLE appointments ADD COLUMN moved_at INTEGER");
+  for (const kind of ["evening", "short"]) {
+    if (cols.length && !cols.includes(kind + "_reminder_state")) {
+      // Older flags include skipped and rejected sends. Avoid replaying them or claiming acceptance.
+      db.transaction(() => {
+        db.exec(`ALTER TABLE appointments ADD COLUMN ${kind}_reminder_state TEXT NOT NULL DEFAULT 'pending'`);
+        db.exec(`UPDATE appointments SET ${kind}_reminder_state = 'legacy' WHERE ${kind}_reminder_sent = 1`);
+      })();
+    }
+  }
   const pcols = (db.prepare("PRAGMA table_info(patients)").all() as { name: string }[]).map((c) => c.name);
   if (pcols.length && !pcols.includes("language")) db.exec("ALTER TABLE patients ADD COLUMN language TEXT NOT NULL DEFAULT ''");
   db.exec(SCHEMA);
@@ -342,25 +379,35 @@ function doctorFilter(doctorIds: string[] | null | undefined): [string, string[]
   return doctorIds ? [` AND doctor_id IN (${doctorIds.map(() => "?").join(",")})`, doctorIds] : ["", []];
 }
 
-export function countBookedAt(db: Db, clinicId: string, date: string, time: string, doctorIds?: string[] | null): number {
+/** Reserve both the written slot and the actual instant on inconsistent legacy records. */
+export function bookedTimesOn(
+  db: Db, clinic: ClinicProfile, date: string, dayStart: number, nextDay: number, doctorIds?: string[] | null,
+): Map<string, number> {
   const [sql, ids] = doctorFilter(doctorIds);
-  return (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND time = ? AND status IN ('booked','confirmed')${sql}`,
-      )
-      .get(clinicId, date, time, ...ids) as { n: number }
-  ).n;
+  const rows = db.prepare(
+    `SELECT date, time, start_at FROM appointments WHERE clinic_id = ?
+     AND (date = ? OR (start_at >= ? AND start_at < ?)) AND status IN ('booked','confirmed')${sql}`,
+  ).all(clinic.id, date, dayStart, nextDay, ...ids) as Pick<Appointment, "date" | "time" | "start_at">[];
+  const counts = new Map<string, number>();
+  const reserve = (time: string) => counts.set(time, (counts.get(time) ?? 0) + 1);
+  for (const row of rows) {
+    if (row.date === date) reserve(row.time);
+    const actual = localParts(row.start_at, clinic.timezone);
+    if (actual.date === date && (row.date !== date || row.time !== actual.time)) reserve(actual.time);
+  }
+  return counts;
 }
 
-export function bookedTimesOn(db: Db, clinicId: string, date: string, doctorIds?: string[] | null): Map<string, number> {
-  const [sql, ids] = doctorFilter(doctorIds);
-  const rows = db
-    .prepare(
-      `SELECT time, COUNT(*) AS n FROM appointments WHERE clinic_id = ? AND date = ? AND status IN ('booked','confirmed')${sql} GROUP BY time`,
-    )
-    .all(clinicId, date, ...ids) as { time: string; n: number }[];
-  return new Map(rows.map((r) => [r.time, r.n]));
+/** Staff must reconcile conflicting times before the receptionist sends a reminder. */
+export function calendarDiscrepancies(db: Db, clinic: ClinicProfile, now: number) {
+  const rows = db.prepare(`SELECT * FROM appointments WHERE clinic_id = ?
+    AND status IN ('booked','confirmed') AND start_at >= ? ORDER BY start_at`).all(clinic.id, now) as Appointment[];
+  return rows.filter(a => !matchesCalendar(a, clinic));
+}
+
+export function matchesCalendar(a: Appointment, clinic: ClinicProfile): boolean {
+  const actual = localParts(a.start_at, clinic.timezone);
+  return actual.date === a.date && actual.time === a.time;
 }
 
 export function insertAppointment(
@@ -375,6 +422,18 @@ export function insertAppointment(
     )
     .run(a.clinic_id, a.wa_id, a.patient_name, a.date, a.time, a.start_at, a.reason, a.doctor_id ?? "", createdAt);
   return getAppointment(db, Number(r.lastInsertRowid))!;
+}
+
+/** Called inside the booking transaction. The visit keeps its identity, status and deposit. */
+export function moveAppointment(
+  db: Db, id: number, date: string, time: string, startAt: number, doctorId: string, now: number,
+): Appointment {
+  db.prepare(`UPDATE appointments SET date = ?, time = ?, start_at = ?, doctor_id = ?,
+    moved_at = ?, evening_reminder_state = 'pending', short_reminder_state = 'pending',
+    schedule_version = schedule_version + 1, evening_reminder_sent = 0, short_reminder_sent = 0,
+    evening_reminder_failures = 0, short_reminder_failures = 0 WHERE id = ?`)
+    .run(date, time, startAt, doctorId, now, id);
+  return getAppointment(db, id)!;
 }
 
 export function getAppointment(db: Db, id: number): Appointment | undefined {
@@ -400,9 +459,25 @@ export function setAppointmentStatus(db: Db, id: number, status: AppointmentStat
   db.prepare("UPDATE appointments SET status = ? WHERE id = ?").run(status, id);
 }
 
-export function markReminderSent(db: Db, id: number, which: "evening" | "short"): void {
-  const col = which === "evening" ? "evening_reminder_sent" : "short_reminder_sent";
-  db.prepare(`UPDATE appointments SET ${col} = 1 WHERE id = ?`).run(id);
+export type ReminderKind = "evening" | "short";
+export type SendResult = "accepted" | "retrying" | "failed" | "skipped";
+
+/** A provider call can finish after staff or the patient moved or cancelled the visit. */
+export function recordReminderResult(db: Db, appt: Appointment, which: ReminderKind, result: SendResult, attempted = true): void {
+  const col = which + "_reminder";
+  const failed = result === "failed" || result === "retrying";
+  db.transaction(() => {
+    const row = db.prepare(`UPDATE appointments SET ${col}_state = ?, ${col}_sent = ?,
+        ${col}_failures = ${col}_failures + ?
+      WHERE id = ? AND clinic_id = ? AND wa_id = ? AND schedule_version = ?
+        AND status IN ('booked','confirmed') AND ${col}_state IN ('pending','retrying')`)
+      .run(result, Number(result === "accepted"), Number(attempted && failed),
+        appt.id, appt.clinic_id, appt.wa_id, appt.schedule_version);
+    if (row.changes && result === "failed") {
+      addHandover(db, appt.clinic_id, appt.wa_id, "unanswered",
+        `Could not send the ${which === "short" ? "2-hour" : "evening"} reminder for visit #${appt.id} (${appt.date} ${appt.time}). Please contact the patient.`);
+    }
+  })();
 }
 
 export function activeAppointmentsBetween(db: Db, fromMs: number, toMs: number): Appointment[] {
@@ -669,8 +744,27 @@ export function dayStats(db: Db, clinicId: string, date: string, dayStart: numbe
   };
 }
 
-export function claimSummary(db: Db, clinicId: string, date: string): boolean {
-  return db.prepare("INSERT OR IGNORE INTO summaries_sent (clinic_id, date) VALUES (?, ?)").run(clinicId, date).changes === 1;
+/** The old scheduler claimed entire days. Respect those claims when upgrading mid-evening. */
+export function dueSummaryRecipients(db: Db, clinic: ClinicProfile, date: string) {
+  if (db.prepare("SELECT 1 FROM summaries_sent WHERE clinic_id = ? AND date = ?").get(clinic.id, date)) return [];
+  const add = db.prepare("INSERT OR IGNORE INTO summary_recipients (clinic_id, date, phone) VALUES (?, ?, ?)");
+  for (const phone of clinic.staffPhones) add.run(clinic.id, date, phone);
+  const due = db.prepare(`SELECT phone, failures FROM summary_recipients
+    WHERE clinic_id = ? AND date = ? AND state IN ('pending','retrying') ORDER BY rowid`).all(clinic.id, date) as
+    { phone: string; failures: number }[];
+  return due.filter(r => clinic.staffPhones.includes(r.phone));
+}
+
+export function recordSummaryResult(db: Db, clinicId: string, date: string, phone: string, result: SendResult) {
+  db.prepare(`UPDATE summary_recipients SET state = ?, failures = failures + ?
+    WHERE clinic_id = ? AND date = ? AND phone = ? AND state IN ('pending','retrying')`)
+    .run(result, Number(result !== "accepted"), clinicId, date, phone);
+}
+
+export function summaryProblems(db: Db, clinicId: string, since: string) {
+  return db.prepare(`SELECT date, phone, state FROM summary_recipients WHERE clinic_id = ?
+    AND date >= ? AND state != 'accepted' ORDER BY date DESC`).all(clinicId, since) as
+    { date: string; phone: string; state: SendState }[];
 }
 
 /** Counts of rows removed by deletePatientData, by table. */

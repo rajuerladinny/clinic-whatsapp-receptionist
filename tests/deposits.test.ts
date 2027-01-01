@@ -164,6 +164,30 @@ describe("cancelling and rescheduling", () => {
     return s;
   }
 
+  it("moves a paid visit in place without making another link or changing the payment", async () => {
+    const move = { tools: [{ name: "reschedule_appointment", input: { appointment_id: 1, date: "2026-12-17", time: "11:00" } }] };
+    const s = await paidBooking([move, move, { text: "Moved" }]);
+    const payment = paymentForAppointment(s.db, 1);
+    await handleEvent(s.ctx, textEvent(s.clinic, P, "11 instead"));
+    expect(getAppointment(s.db, 1)).toMatchObject({ status: "confirmed", time: "11:00", schedule_version: 1 });
+    expect(paymentForAppointment(s.db, 1)).toEqual(payment);
+    expect(getAppointment(s.db, 2)).toBeUndefined();
+    expect(s.gateway.created).toHaveLength(1);
+    expect(s.gateway.cancelled).toHaveLength(0);
+  });
+
+  it("leaves an unpaid hold and its original link intact during a move request", async () => {
+    const s = withDeposits([book(), { text: "held" },
+      { tools: [{ name: "reschedule_appointment", input: { appointment_id: 1, date: "2026-12-17", time: "11:00" } }] },
+      { text: "Please contact staff" }]);
+    await handleEvent(s.ctx, textEvent(s.clinic, P, "book"));
+    await handleEvent(s.ctx, textEvent(s.clinic, P, "11 instead"));
+    expect(toolResult(s, 3)).toContain("Deposit still pending");
+    expect(getAppointment(s.db, 1)).toMatchObject({ time: "10:00", schedule_version: 0 });
+    expect(paymentForAppointment(s.db, 1)).toMatchObject({ status: "awaiting", link_id: "plink_1" });
+    expect(s.gateway.created).toHaveLength(1);
+  });
+
   it("moves a paid advance to the new time when the patient reschedules (book new, then cancel old)", async () => {
     const s = await paidBooking([
       { tools: [{ name: "book_appointment", input: { patient_name: "Amit", date: "2026-12-18", time: "10:00", reason: "" } }] },

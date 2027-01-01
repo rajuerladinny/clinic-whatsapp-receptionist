@@ -229,6 +229,23 @@ describe("isolated restore rehearsal", () => {
     db.close();
   });
 
+  it("reapplies a fictional deletion to an older isolated restore before using it", async () => {
+    const dir = tmp();
+    const source = liveDb(dir);
+    const old = await runBackup(source, { dir: path.join(dir, "copies"), keep: 2 });
+    const erase = (db: typeof source) => deletePatientData(db, "smile-dental-demo", "919811111111");
+    expect(erase(source).appointments).toBe(1);
+    const isolated = path.join(dir, "isolated.db");
+    expect(restoreBackup(old.file, isolated).appointments).toBe(1);
+    const copy = openDb(isolated);
+    expect(erase(copy).appointments).toBe(1);
+    expect(erase(copy).appointments).toBe(0);
+    const clean = await runBackup(copy, { dir: path.join(dir, "clean"), keep: 1 });
+    expect(verifyRestore(source.name, clean.file)).toMatchObject({ appointments: 0, clinics: 1 });
+    copy.close();
+    source.close();
+  });
+
   it("refuses a restore path with a leftover SQLite journal", async () => {
     const dir = tmp();
     const db = liveDb(dir);

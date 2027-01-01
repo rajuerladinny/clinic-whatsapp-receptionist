@@ -2,7 +2,7 @@
 
 Last updated: 1 January 2027
 
-**Pilot status** · PR #21 fixed booking and reminder errors. The last hosting update
+**Pilot status** · PRs #21–23 added booking fixes, host controls and recovery. The last hosting update
 reported Render suspended. An active replacement host and end-to-end WhatsApp delivery
 remain unverified. Follow the [Milestone 2 host checklist](HOST-CUTOVER.md) before activation.
 
@@ -58,8 +58,10 @@ verify your business."**
 | #19 | Pilot status and open actions |
 | #20 | Oracle setup and hosting guide |
 | #21 | Strict dates, transactional appointment moves and reminder retries |
+| #22 | Standby mode, scheduler lock, demo isolation and restore verification |
+| #23 | Durable inbox and alerts, payment recovery and urgent routing |
 
-PR #21 passed typechecking and 215 tests with simulated services.
+PR #23 passed typechecking and 250 tests with simulated services. The [Milestone 4 rehearsal](GO-LIVE.md#phone-rehearsal) still requires controlled devices and clinic review.
 
 ### Earlier Render setup, before suspension
 
@@ -111,8 +113,8 @@ PR #21 passed typechecking and 215 tests with simulated services.
       Preflight reports these as missing. They are needed for any message the receptionist starts
       itself (reminders, alerts, summaries); replies to a patient's message do not need them.
 - [ ] **Payment method** in Meta (an Indian one, billed in rupees), for template messages.
-- [ ] **Preflight**: run `npm run preflight -- <clinic-id>` in Render's Shell and clear the
-      problems it lists. The top part of the last run (token and phone checks) was not reviewed.
+- [ ] Run `npm run preflight -- <clinic-id> --rehearsal` on the active host. Resolve failures and review warnings.
+- [ ] Record all phone checks in **Rehearsal** for every launch language. Review any failed or blocked checks and retest before the supervised pilot.
 - [ ] **The clinic's own number and details**: add the clinic with `npm run add-clinic`, then
       create staff sign-ins with `npm run add-staff`.
 - [ ] **First live test**: send "Hi" from a phone, check the reply and that the chat shows under

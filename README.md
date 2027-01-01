@@ -237,7 +237,7 @@ Real clinic files are ignored by git because they hold the dashboard key. The ke
 4. Submit the three Utility templates (plus `follow_up_reminder` if the clinic uses follow-ups, `review_request` for Google review requests, and the `staff_login_code` Authentication template so staff can reset a forgotten password) in [docs/whatsapp-templates.md](docs/whatsapp-templates.md).
 5. Add an Indian payment method in Meta so billing is in rupees (required for India from 1 January 2027).
 6. Run `npm run preflight -- <clinic-id>`. It checks the settings, the token and phone number ID, the webhook subscription, the templates and the Claude key, without sending anything.
-7. Test from your own phone before switching a clinic on.
+7. Start a [controlled phone rehearsal](docs/GO-LIVE.md#phone-rehearsal) with `npm run preflight -- <clinic-id> --rehearsal` on the installed host. Personal sign-ins have a **Rehearsal** tab. Use two consenting testers and fictional details. Record each result in every enabled language. The owner can download the attempt history for review.
 
 The full checklist, with the test script for your phone and what to measure in a two-week pilot, is in [docs/GO-LIVE.md](docs/GO-LIVE.md).
 
@@ -248,6 +248,7 @@ The full checklist, with the test script for your phone and what to measure in a
 ```bash
 npm test            # Covers booking, doctor calendars, languages, conversation flow, deposits, backups, voice notes, reminders, summary, review requests, follow-ups, webhook, dashboard, staff sign-ins, password reset, demo, go-live checks
 npm run typecheck
+npm run rehearsal:check  # Offline rehearsal with simulated services and temporary databases
 ```
 
 Tests use a fake Claude that plays back scripted tool calls and a fake WhatsApp outbox, so no keys or network are needed. CI runs both on every push.

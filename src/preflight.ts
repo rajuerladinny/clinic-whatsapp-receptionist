@@ -190,7 +190,7 @@ export async function checkWhatsApp(deps: PreflightDeps, env: PreflightEnv, clin
   try {
     const subs = await graph(deps, env, token, `${clinic.businessAccountId}/subscribed_apps`);
     out.push((subs.data ?? []).length
-      ? { level: "ok", name: "Webhook subscription", detail: "your app is subscribed to this WhatsApp account" }
+      ? { level: "ok", name: "Webhook subscription", detail: "An app is subscribed. Confirm the intended app and number with a test phone." }
       : { level: "fail", name: "Webhook subscription", detail: `no app is subscribed, so no patient message will reach the server. POST ${env.whatsappApiBase}/${clinic.businessAccountId}/subscribed_apps once with the token.` });
   } catch (err) {
     out.push({ level: "fail", name: "Webhook subscription", detail: (err as Error).message });

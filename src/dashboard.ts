@@ -1,3 +1,5 @@
+import { recordAttempt, rehearsalReport } from "./rehearsal.js";
+import { rehearsalView } from "./rehearsal-view.js";
 import { alertProblems } from "./notifications.js";
 import express, { type Request, type Response, type NextFunction } from "express";
 import {
@@ -343,7 +345,7 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
       const on = path === "" ? here === `/${clinic.id}` : here.startsWith(`/${clinic.id}${path}`);
       return `<a href="${nav.link(path)}"${on ? ' class="on" aria-current="page"' : ""}>${svg(icon, 16)}${label}</a>`;
     };
-    const tabs = `<nav class="tabs" aria-label="Pages">${tab("", "Today", ICON.calendar)}${tab("/costs", "Costs", ICON.rupee, isOperator(auth.user?.phone))}${tab("/staff", "Staff", ICON.users, auth.user?.role === "owner")}</nav>`;
+    const tabs = `<nav class="tabs" aria-label="Pages">${tab("", "Today", ICON.calendar)}${tab("/rehearsal", "Rehearsal", ICON.checkCircle)}${tab("/costs", "Costs", ICON.rupee, isOperator(auth.user?.phone))}${tab("/staff", "Staff", ICON.users, auth.user?.role === "owner")}</nav>`;
     const right = auth.user
       ? `<span class="avatar" title="${esc(auth.user.name)}">${esc(initials(auth.user.name))}</span><span class="name-label">${esc(auth.user.name)}</span>
          ${nav.post("/logout", "Sign out", "")}`
@@ -355,6 +357,36 @@ export function dashboardRouter(ctx: AppCtx, opts: { secureCookies?: boolean } =
   };
   const fmtTime = (clinic: ClinicProfile, ms: number) =>
     new Date(ms).toLocaleString("en-IN", { timeZone: clinic.timezone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+  // Rehearsal evidence must be attributable to a personal sign-in.
+  r.use("/:clinicId/rehearsal", (_req, res, next) => {
+    if (!authOf(res).user) return void res.status(403).send("Sign in with a staff account to record a rehearsal.");
+    next();
+  });
+
+  r.get("/:clinicId/rehearsal", (req, res) => {
+    const auth = authOf(res);
+    const body = rehearsalView(ctx.db, clinicOf(res), auth.user!, auth.csrf, req.query.language);
+    res.send(page("Phone rehearsal", shell(res, "Phone rehearsal", body)));
+  });
+
+  r.post("/:clinicId/rehearsal", (req, res) => {
+    const clinic = clinicOf(res);
+    const code = recordAttempt(ctx.db, clinic, authOf(res).user!, config, req.body, now());
+    const base = `/dashboard/${clinic.id}/rehearsal`;
+    if (code !== 303) {
+      const error = code === 409 ? "This checklist has changed or setup is incomplete." : "Invalid rehearsal result.";
+      return void res.status(code).send(page("Rehearsal", shell(res, "Phone rehearsal",
+        `<p class="alert error">${error} <a href="${base}">Refresh the checklist</a></p>`)));
+    }
+    res.redirect(303, `${base}?language=${req.body.language}#${req.body.step}`);
+  });
+
+  r.get("/:clinicId/rehearsal/report", (_req, res) => {
+    if (authOf(res).user?.role !== "owner") return void res.sendStatus(403);
+    const clinic = clinicOf(res);
+    res.attachment("phone-rehearsal.json").json(rehearsalReport(ctx.db, clinic, config));
+  });
 
   // ---------- day view ----------
 

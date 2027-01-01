@@ -67,7 +67,8 @@ clinic-whatsapp-receptionist/
 | `src/doctors.ts` | One calendar per doctor: each doctor's hours, visit length and leave days (a one-doctor clinic is one calendar built from the clinic's settings) |
 | `src/scheduler.ts` | Reminders, Google review requests and nightly summary; calls the follow-ups |
 | `src/followups.ts` | Follow-up reminders: choosing the rule, planning when a visit is marked Came, sending on the due day |
-| `src/dashboard.ts` | Staff web pages |
+| `src/dashboard.ts` | Staff web pages and authenticated rehearsal routes |
+| `src/rehearsal.ts` and `src/rehearsal-view.ts` | Per-language phone checklist, results, retests and owner export |
 | `src/demo.ts` | Demo chat page for sales visits, styled like WhatsApp on a phone: WhatsApp formatting, timestamps, typing indicator, free times as tappable pills |
 | `src/db.ts` | SQLite schema and queries |
 | `src/clinic.ts` | Clinic file format |
@@ -92,6 +93,8 @@ clinic-whatsapp-receptionist/
 | `inbox` | Events per clinic, with the payload and chat number cleared on completion |
 | `notifications` | Pending patient text and staff alert attempts, including provider IDs for failed delivery callbacks |
 | `seen_messages` | Legacy WhatsApp duplicate markers retained for upgrades |
+| `rehearsal_runs` | Installed-clinic preflight counts, settings revision and checklist snapshot |
+| `rehearsal_attempts` | Append-only results with staff ID, language, step and server timestamp |
 | `summary_recipients` | Nightly summary attempts and provider acceptance for each staff number |
 | `summaries_sent` | Older clinic-wide claims kept to avoid duplicate summaries after upgrading |
 | `payments` | Advance deposits: appointment, amount, hold end, Razorpay link, status (new, awaiting, paid, expired, cancelled, waived, failed, refund_due) |

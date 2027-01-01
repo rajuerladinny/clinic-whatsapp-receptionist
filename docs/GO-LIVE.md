@@ -275,6 +275,31 @@ status since restart. Verify the actual uploaded file and bucket expiry separate
 
 ## 7. What to measure in the two weeks
 
+### Supervised pilot
+
+Use **Pilot** in the signed-in dashboard. Deploying this code does not enroll a clinic or change messaging at clinics that have never enrolled. Keep real traffic disconnected until the host, account, phone rehearsal and clinic approval are ready.
+
+1. **Approve the start.** Complete the current rehearsal, settle pending deposit holds and agree on staff coverage. The clinic owner records lead approval and can enter the previous 14 days of manual bookings and no-shows. Leave unknown figures blank. One clinic per database can have an unsigned pilot. The first local date counts as day one, starting at approval.
+2. **Limit scope.** The pilot permits FAQs, bookings, changes, reminders and staff handovers. Voice transcription, new deposits, review requests, follow-ups and scheduled summaries stay off. Existing payment callbacks still reconcile. Run separate checks before expanding scope.
+3. **Review each day.** Choose the local date, compare the scorecard with the manual register, verify the chats and calendar, check unresolved alerts and mark the day reviewed. The dashboard records reviewer and time. Owners can see the activity log. A late review remains visibly dated.
+4. **Stop on critical incidents.** Any signed-in staff member can use **Pause automation** or **Report and pause**. Report wrong-patient actions, duplicate slots, missed urgent escalations and unexplained data loss immediately. Use the clinic's private incident process for case details. The dashboard records a category and staff ID. Staff must monitor incoming chats and contact patients directly. Emergency notices and staff alerts remain available. Already submitted sends cannot be recalled.
+5. **Resume deliberately.** Review every affected chat, check appointments and payments, correct the problem and retest. An owner must confirm each issue resolved and resume separately. A new rehearsal run or changed clinic settings can suspend automation. Complete the current checks before resuming. The original end date stays fixed.
+6. **Close the pilot.** At midnight after day 14 the clinic switches to staff handling. The owner records lead sign-off only after all daily reviews, a current completed rehearsal and closure of critical incidents and urgent handovers. Signing off leaves the clinic in staff handling. Any broader rollout needs a separate decision.
+
+### How to read the scorecard
+
+| Measure | Calculation |
+| --- | --- |
+| Bookings and no-shows | Bookings created during the selected period, excluding cancellations. No-shows use the scheduled visit time and staff-marked status. Compare against a manual period of equal length. |
+| Failed changes and duplicate reports | Rejected move or cancel tools and outdated reminder actions. Duplicate slots are counted from incident reports, including resolved ones. Reconcile against the register to find omissions. |
+| Reminders due, accepted and delivered | Each eligible appointment version and reminder type first seen due by the scheduler counts once across retries. Acceptance means the send returned successfully. Delivery requires a matching delivered or read receipt. A missing receipt leaves delivery unconfirmed. Check the register for reminders missed during downtime. |
+| Handovers and staff response | Handovers opened in the period and how many are still open. The mean measures time to the first logged staff message after each alert. Calls and unanswered alerts contribute no reply time. |
+| Estimated cost per booking | Operators alone see usage plus a prorated hosting share using a 30-day month, divided by non-cancelled bookings. No bookings means no estimate. |
+
+Figures update as receipts arrive, visits change and records are erased. The review time records the staff action. It does not freeze these counts.
+
+### Additional discussion with the clinic
+
 These numbers are what will convince the doctor to keep paying:
 
 - Patients who messaged, and how many after clinic hours.

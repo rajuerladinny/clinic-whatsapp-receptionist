@@ -1,3 +1,4 @@
+import { failedChange, pilotMode, pilotProfile } from "./pilot.js";
 import { acceptEvents, drainInbox } from "./inbox.js";
 import { emergencyNotice, urgentCue } from "./urgent.js";
 import { queueHandover, queueText, reply, sendQueued, staffDeliveryFailed } from "./notifications.js";
@@ -7,7 +8,7 @@ import type { ClinicProfile } from "./clinic.js";
 import { config } from "./config.js";
 import {
   type Db, addHandover, addMessage, countBotRepliesSince, countPatientMessagesLike, getAppointment,
-  getFollowUp, getOrCreatePatient, getPatient, matchesCalendar, recentMessages, setAppointmentStatus, setFollowUpStatus,
+  getFollowUp, getOrCreatePatient, getPatient, hasOpenHandover, matchesCalendar, recentMessages, setAppointmentStatus, setFollowUpStatus,
   setPatientLanguage, setPausedUntil, touchInbound,
 } from "./db.js";
 import { friendly } from "./time.js";
@@ -59,7 +60,7 @@ function handleFailed(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<InboundEve
   if (!ev.to || clinic.staffPhones.includes(ev.to) || !getPatient(ctx.db, clinic.id, ev.to)) return;
   const reason = `WhatsApp could not deliver a message (${ev.code}: ${ev.title}). Please call the patient.`;
   addMessage(ctx.db, clinic.id, ev.to, "system", reason, ctx.now?.() ?? Date.now());
-  addHandover(ctx.db, clinic.id, ev.to, "unanswered", reason);
+  addHandover(ctx.db, clinic.id, ev.to, "unanswered", reason, ctx.now?.() ?? Date.now());
 }
 
 /** Staff replied from the WhatsApp Business app: record it and let staff carry on. */
@@ -87,7 +88,23 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   // Buttons from reminders ("CONFIRM:<id>[:version]", "RESCHEDULE:<id>[:version]") and from
   // follow-up reminders ("FOLLOWUP_BOOK:<id>", "FOLLOWUP_NO:<id>", follow-up ids).
   let text = (ev.text ?? "").trim();
-  if (ev.buttonPayload?.startsWith("FOLLOWUP_")) {
+  const mode = pilotMode(db, clinic, now);
+  const stillAllowed = () => {
+    const current = pilotMode(db, clinic, ctx.now?.() ?? Date.now());
+    return !current.manual && current.pilot?.revision === mode.pilot?.revision;
+  };
+  const routeToStaff = async () => {
+    if (!hasOpenHandover(db, clinic.id, waId)) {
+      const ids = queueHandover(db, clinic, waId, "unanswered", "Pilot requires staff handling. Review this chat and any recent booking.", now);
+      await sendQueued(ctx, ids, now);
+    }
+  };
+  const staffOnly = mode.manual || ev.staffOnly || (mode.pilot && ev.buttonPayload?.startsWith("FOLLOWUP_"));
+  if (staffOnly && !urgentCue(text)) {
+    addMessage(db, clinic.id, waId, "patient", (text || ev.buttonPayload || `[${MEDIA_LABEL[ev.type] ?? ev.type}]`).slice(0, 2000), now);
+    return routeToStaff();
+  }
+  if (!staffOnly && ev.buttonPayload?.startsWith("FOLLOWUP_")) {
     const [action, idStr] = ev.buttonPayload.split(":");
     const fu = getFollowUp(db, Number(idStr));
     if (fu && fu.clinic_id === clinic.id && fu.wa_id === waId) {
@@ -103,7 +120,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
         text = `I would like to book my ${fu.rule_name} (for ${fu.patient_name}).`;
       }
     }
-  } else if (ev.buttonPayload) {
+  } else if (!staffOnly && ev.buttonPayload) {
     const [action, idStr, version = "0"] = ev.buttonPayload.split(":");
     const appt = getAppointment(db, Number(idStr));
     const mine = appt && appt.clinic_id === clinic.id && appt.wa_id === waId;
@@ -112,6 +129,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
       String(appt.schedule_version) !== version || appt.start_at <= now || !matchesCalendar(appt, clinic) ||
       (appt.status !== "booked" && appt.status !== "confirmed")
     )) {
+      failedChange(db, clinic.id, now);
       addMessage(db, clinic.id, waId, "system", `Ignored an outdated reminder button for visit #${appt.id}.`, now);
       return;
     }
@@ -128,7 +146,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
 
   // Voice notes: turn them into text and carry on as if the patient had typed it.
   let voiceFailed = false;
-  if (!text && ev.type === "audio" && ev.mediaId) {
+  if (!mode.pilot && !text && ev.type === "audio" && ev.mediaId) {
     const heard = await transcribeVoiceNote(ctx, clinic, waId, ev.mediaId, ev.mimeType ?? "audio/ogg", now);
     if (heard) {
       text = VOICE_PREFIX + heard.text;
@@ -165,7 +183,7 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
       const body = urgent ? emergencyNotice(lang()) : messages(lang()).fallback + "\n\n" + emergencyNotice(lang());
       const paused = getPatient(db, clinic.id, waId)?.paused_until ?? 0;
       setPausedUntil(db, clinic.id, waId, Math.max(paused, now + clinic.botPauseHours * HOUR));
-      const ids = [queueText(db, clinic.id, waId, body, now),
+      const ids = [queueText(db, clinic.id, waId, body, now, urgent),
         ...queueHandover(db, clinic, waId, urgent ? "urgent" : "unanswered", reason, now)];
       complete();
       return ids;
@@ -181,7 +199,8 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   }
 
   const result = await runReceptionist({
-    client: ctx.ai, db, clinic, waId, history: recentMessages(db, clinic.id, waId, 20), now, language: patient.language,
+    client: ctx.ai, db, clinic: mode.pilot ? pilotProfile(clinic) : clinic, waId, stillAllowed,
+    history: recentMessages(db, clinic.id, waId, 20), now, language: patient.language,
     onError: err => ctx.log?.("AI error", err),
   });
 
@@ -189,6 +208,8 @@ async function handleMessage(ctx: AppCtx, clinic: ClinicProfile, ev: Extract<Inb
   if (!current) return;
   if (result.handovers.some(h => h.kind === "urgent")) {
     await escalate(true, true);
+  } else if (!stillAllowed()) {
+    return routeToStaff();
   } else if (current.paused_until <= now) {
     const queuedAt = ctx.now?.() ?? Date.now();
     const ids = db.transaction(() => {

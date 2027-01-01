@@ -74,8 +74,9 @@ export class MeteredSender implements WhatsAppSender {
     recordUsage(this.db, clinic.id, "wa_free", 1, this.now());
   }
   async sendButtons(clinic: ClinicProfile, to: string, text: string, buttons: Button[]) {
-    await this.inner.sendButtons(clinic, to, text, buttons);
+    const id = await this.inner.sendButtons(clinic, to, text, buttons);
     recordUsage(this.db, clinic.id, "wa_free", 1, this.now());
+    return id;
   }
   async sendTemplate(clinic: ClinicProfile, to: string, name: string, bodyParams: string[], quickReplyPayloads?: string[], language?: string) {
     const id = await this.inner.sendTemplate(clinic, to, name, bodyParams, quickReplyPayloads, language);

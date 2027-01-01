@@ -69,14 +69,15 @@ export function createServer(ctx: AppCtx, opts: { demo?: boolean; appSecret?: st
       ctx.log?.("WHATSAPP_APP_SECRET is not set; refusing webhook");
       return void res.sendStatus(401);
     }
+    const receipts: { phoneNumberId: string; id: string }[] = [];
     let events;
     try {
-      events = parseWebhook(JSON.parse(raw.toString("utf8")));
+      events = parseWebhook(JSON.parse(raw.toString("utf8")), receipts);
     } catch {
       return void res.sendStatus(400);
     }
     try {
-      acceptEvents(ctx, events);
+      acceptEvents(ctx, events, receipts);
     } catch (err) {
       ctx.log?.("Could not persist webhook", err);
       return void res.sendStatus(503);

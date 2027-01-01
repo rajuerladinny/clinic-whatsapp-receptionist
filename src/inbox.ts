@@ -1,3 +1,4 @@
+import { pilotMode } from "./pilot.js";
 import type { ClinicProfile } from "./clinic.js";
 import { type Db, addMessage, clinicById, clinicByPhoneNumberId, getOrCreatePatient } from "./db.js";
 import type { AppCtx } from "./handler.js";
@@ -10,9 +11,20 @@ interface Work {
 }
 
 /** Commit the whole delivery before acknowledging Meta. Keep old duplicate markers readable. */
-export function acceptEvents(ctx: AppCtx, events: InboundEvent[]) {
+export function acceptEvents(ctx: AppCtx, events: InboundEvent[], receipts: { phoneNumberId: string; id: string }[] = []) {
   const { db } = ctx;
   db.transaction(() => {
+    for (const receipt of receipts) {
+      const clinic = clinicByPhoneNumberId(db, receipt.phoneNumberId);
+      if (!clinic) continue;
+      const updated = db.prepare("UPDATE pilot_reminders SET delivered = 1 WHERE clinic_id = ? AND provider_id = ?")
+        .run(clinic.id, receipt.id);
+      // A receipt can race the provider response. Keep an ID only during an outstanding send.
+      if (!updated.changes && db.prepare("SELECT 1 FROM pilot_reminders WHERE clinic_id = ? AND sending = 1").get(clinic.id)) {
+        db.prepare("INSERT OR IGNORE INTO inbox (clinic_id, event_id, state, received_at) VALUES (?, ?, 'done', ?)")
+          .run(clinic.id, "delivered:" + receipt.id, ctx.now?.() ?? Date.now());
+      }
+    }
     const insert = db.prepare(`INSERT INTO inbox (clinic_id, event_id, wa_id, payload, received_at, priority)
       SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM seen_messages WHERE wa_message_id = ?)
       ON CONFLICT(clinic_id, event_id) DO NOTHING`);
@@ -24,7 +36,10 @@ export function acceptEvents(ctx: AppCtx, events: InboundEvent[]) {
       }
       const waId = ev.kind === "message" ? ev.from : ev.to;
       const urgent = ev.kind === "message" && ev.type === "text" && urgentCue(ev.text ?? "");
-      insert.run(clinic.id, ev.id, waId, JSON.stringify(ev), ctx.now?.() ?? Date.now(), Number(urgent), ev.id);
+      const now = ctx.now?.() ?? Date.now();
+      // A restart or a delayed worker must not turn a staff-only request into a bot action.
+      const payload = ev.kind === "message" && pilotMode(db, clinic, now).manual ? { ...ev, staffOnly: true } : ev;
+      insert.run(clinic.id, ev.id, waId, JSON.stringify(payload), now, Number(urgent), ev.id);
     }
   })();
 }

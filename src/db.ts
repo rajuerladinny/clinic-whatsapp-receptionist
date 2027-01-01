@@ -95,6 +95,53 @@ CREATE TABLE IF NOT EXISTS rehearsal_attempts (
   recorded_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS rehearsal_steps ON rehearsal_attempts(run_id, language, step, id);
+CREATE TABLE IF NOT EXISTS pilots (
+  clinic_id TEXT PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES rehearsal_runs(id),
+  started_at INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  timezone TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('active','paused','signed')),
+  revision INTEGER NOT NULL DEFAULT 1,
+  baseline_bookings INTEGER,
+  baseline_no_shows INTEGER,
+  started_by INTEGER NOT NULL,
+  signed_by INTEGER,
+  signed_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS pilot_incidents (
+  id INTEGER PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  opened_by INTEGER NOT NULL,
+  opened_at INTEGER NOT NULL,
+  closed_by INTEGER,
+  closed_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS pilot_reviews (
+  clinic_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  staff_id INTEGER NOT NULL,
+  reviewed_at INTEGER NOT NULL,
+  PRIMARY KEY (clinic_id, day)
+);
+CREATE TABLE IF NOT EXISTS pilot_change_failures (
+  clinic_id TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pilot_reminders (
+  clinic_id TEXT NOT NULL,
+  appointment_id INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  due_at INTEGER NOT NULL,
+  provider_id TEXT,
+  sending INTEGER NOT NULL DEFAULT 0,
+  accepted INTEGER NOT NULL DEFAULT 0,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (clinic_id, appointment_id, version, kind)
+);
+CREATE INDEX IF NOT EXISTS pilot_receipts ON pilot_reminders(clinic_id, provider_id);
 CREATE TABLE IF NOT EXISTS patients (
   id INTEGER PRIMARY KEY,
   clinic_id TEXT NOT NULL,
@@ -305,6 +352,8 @@ export function openDb(file: string): Db {
   const pcols = (db.prepare("PRAGMA table_info(patients)").all() as { name: string }[]).map((c) => c.name);
   if (pcols.length && !pcols.includes("language")) db.exec("ALTER TABLE patients ADD COLUMN language TEXT NOT NULL DEFAULT ''");
   db.exec(SCHEMA);
+  const noticeCols = db.prepare("PRAGMA table_info(notifications)").all() as { name: string }[];
+  if (!noticeCols.some(c => c.name === "urgent")) db.exec("ALTER TABLE notifications ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0");
   return db;
 }
 
@@ -507,7 +556,7 @@ export type ReminderKind = "evening" | "short";
 export type SendResult = "accepted" | "retrying" | "failed" | "skipped";
 
 /** A provider call can finish after staff or the patient moved or cancelled the visit. */
-export function recordReminderResult(db: Db, appt: Appointment, which: ReminderKind, result: SendResult, attempted = true): void {
+export function recordReminderResult(db: Db, appt: Appointment, which: ReminderKind, result: SendResult, attempted = true, now = Date.now()): void {
   const col = which + "_reminder";
   const failed = result === "failed" || result === "retrying";
   db.transaction(() => {
@@ -519,7 +568,7 @@ export function recordReminderResult(db: Db, appt: Appointment, which: ReminderK
         appt.id, appt.clinic_id, appt.wa_id, appt.schedule_version);
     if (row.changes && result === "failed") {
       addHandover(db, appt.clinic_id, appt.wa_id, "unanswered",
-        `Could not send the ${which === "short" ? "2-hour" : "evening"} reminder for visit #${appt.id} (${appt.date} ${appt.time}). Please contact the patient.`);
+        `Could not send the ${which === "short" ? "2-hour" : "evening"} reminder for visit #${appt.id} (${appt.date} ${appt.time}). Please contact the patient.`, now);
     }
   })();
 }
@@ -733,10 +782,10 @@ export function reusableDeposit(db: Db, clinicId: string, waId: string, since: n
 
 // ---------- hand-overs ----------
 
-export function addHandover(db: Db, clinicId: string, waId: string, kind: string, reason: string): Handover {
+export function addHandover(db: Db, clinicId: string, waId: string, kind: string, reason: string, now = Date.now()): Handover {
   const r = db
     .prepare("INSERT INTO handovers (clinic_id, wa_id, kind, reason, created_at) VALUES (?, ?, ?, ?, ?)")
-    .run(clinicId, waId, kind, reason, Date.now());
+    .run(clinicId, waId, kind, reason, now);
   return db.prepare("SELECT * FROM handovers WHERE id = ?").get(Number(r.lastInsertRowid)) as Handover;
 }
 
@@ -815,7 +864,7 @@ export function summaryProblems(db: Db, clinicId: string, since: string) {
 }
 
 /** Counts of rows removed by deletePatientData, by table. */
-export type DeletedCounts = Record<"inbox" | "notifications" | "patients" | "messages" | "appointments" | "handovers" | "review_requests" | "follow_ups" | "payments" | "activity", number>;
+export type DeletedCounts = Record<"pilot_reminders" | "inbox" | "notifications" | "patients" | "messages" | "appointments" | "handovers" | "review_requests" | "follow_ups" | "payments" | "activity", number>;
 
 /**
  * Remove everything stored about one patient at one clinic: the patient record, the chat,
@@ -826,6 +875,7 @@ export type DeletedCounts = Record<"inbox" | "notifications" | "patients" | "mes
 export function deletePatientData(db: Db, clinicId: string, waId: string): DeletedCounts {
   const run = (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args).changes;
   return db.transaction(() => ({
+    pilot_reminders: run("DELETE FROM pilot_reminders WHERE clinic_id = ? AND appointment_id IN (SELECT id FROM appointments WHERE clinic_id = ? AND wa_id = ?)", clinicId, clinicId, waId),
     inbox: run("UPDATE inbox SET state = 'done', payload = NULL, wa_id = NULL WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
     notifications: run("DELETE FROM notifications WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),
     review_requests: run("DELETE FROM review_requests WHERE clinic_id = ? AND wa_id = ?", clinicId, waId),

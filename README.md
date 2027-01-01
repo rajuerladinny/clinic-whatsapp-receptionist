@@ -239,7 +239,7 @@ Real clinic files are ignored by git because they hold the dashboard key. The ke
 6. Run `npm run preflight -- <clinic-id>`. It checks the settings, the token and phone number ID, the webhook subscription, the templates and the Claude key, without sending anything.
 7. Start a [controlled phone rehearsal](docs/GO-LIVE.md#phone-rehearsal) with `npm run preflight -- <clinic-id> --rehearsal` on the installed host. Personal sign-ins have a **Rehearsal** tab. Use two consenting testers and fictional details. Record each result in every enabled language. The owner can download the attempt history for review.
 
-The full checklist, with the test script for your phone and what to measure in a two-week pilot, is in [docs/GO-LIVE.md](docs/GO-LIVE.md).
+After a successful rehearsal, an owner can start a [14-day supervised pilot](docs/GO-LIVE.md#supervised-pilot). The **Pilot** tab tracks daily outcomes and critical incidents. Staff can pause automation. The pilot ends in staff handling and requires clinic sign-off. See the [milestone tracker](docs/STATUS.md#milestone-tracker) for remaining live checks.
 
 **Using a provider (BSP) instead of Meta directly:** if it speaks the Cloud API format, point `WHATSAPP_API_BASE` at it. Otherwise only `src/whatsapp.ts` needs a new adapter.
 

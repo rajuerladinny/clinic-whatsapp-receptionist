@@ -32,6 +32,7 @@ clinic-whatsapp-receptionist/
 ├── scripts/add-clinic.ts # Add or update a clinic from a JSON file
 ├── scripts/preflight.ts  # Go-live checks for one clinic (docs/GO-LIVE.md)
 ├── scripts/add-staff.ts  # Create a dashboard sign-in and print its one-time link
+├── scripts/oracle-setup.sh  # Set up an Ubuntu server (Oracle Always Free): Node, HTTPS, service
 ├── scripts/delete-patient.ts  # Delete one patient's data at a clinic (data deletion requests)
 ├── scripts/backup.ts     # Take a backup now (npm run backup)
 ├── scripts/restore-backup.ts # Turn a backup back into a checked database file

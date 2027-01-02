@@ -15,6 +15,12 @@ A WhatsApp receptionist for small clinics in India. It replies to patients **24x
 |---|---|
 | ![Clinic dashboard: today's appointments, chats that need attention](docs/images/dashboard.png) | ![A Hinglish chat where the bot books a 5 PM appointment](docs/images/chat.png) |
 
+### Demo video (SAMPLE)
+
+[![Watch the 1½-minute SAMPLE demo: the Swagatham website and the clinic dashboard](docs/media/swagatham-demo-poster.jpg)](docs/media/swagatham-demo-SAMPLE.mp4)
+
+A 1½-minute walkthrough of the website, staff sign-in, the dashboard, a Telugu chat, running costs and the staff page. Everything in it is fictional: the clinic, patients, numbers and costs. The chat text was written for the video, not produced live by the AI, and nothing was sent on WhatsApp. Click the picture, then **View raw** to download the MP4.
+
 > **Status:** Development prototype. The automated tests use stand-ins for Claude and WhatsApp. It has **not** yet been run against the live Claude API or a live WhatsApp number. Use the fictional demo clinic (*Smile Dental Clinic*) until that is done; [docs/GO-LIVE.md](docs/GO-LIVE.md) is the checklist for the first live test.
 
 **What it does:** Answers questions about timings, fees, address and services from the clinic's own details only, books, reschedules and cancels appointments, sends reminders with Confirm and Reschedule buttons, alerts staff when a person is needed, and sends the doctor a nightly WhatsApp summary. Staff get a mobile web dashboard to see the day's bookings, mark Came or No-show, take over chats and reply.
